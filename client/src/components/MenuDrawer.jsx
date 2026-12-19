@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Moon, Sun, Trash2, X } from "lucide-react";
+import { KeyRound, LogOut, Moon, Sun, Trash2, X } from "lucide-react";
 import { UI_THEMES } from "../constants/uiThemes.js";
 
 export default function MenuDrawer({
@@ -8,6 +8,8 @@ export default function MenuDrawer({
   uiTheme,
   onSelectUiTheme,
   runtimeMode,
+  user,
+  onLogout,
   savedApiKey,
   onSaveApiKey,
   onClearCache,
@@ -23,11 +25,13 @@ export default function MenuDrawer({
   const isLight = (UI_THEMES.find((t) => t.id === uiTheme) || UI_THEMES[0]).isLight;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-[2px]">
       <div className="flex-1" onClick={onClose} />
       <aside className="theme-card flex h-full w-full max-w-[300px] flex-col overflow-y-auto border-y-0 border-r-0 p-5 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-black tracking-wider">MENU</h2>
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="font-display text-lg font-bold tracking-wide text-amber-500">
+            LOCKET TUCO
+          </h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -46,16 +50,6 @@ export default function MenuDrawer({
               <X className="h-4 w-4" />
             </button>
           </div>
-        </div>
-
-        <div className="theme-elevated mb-5 flex items-center justify-between rounded-2xl px-3.5 py-2 text-xs">
-          <span className="flex items-center gap-2 font-medium">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-            Sẵn sàng
-          </span>
-          <span className="theme-muted text-[11px]">
-            {runtimeMode === "backend" ? "Local Server" : "Web Độc Lập"}
-          </span>
         </div>
 
         <section className="mb-5">
@@ -94,9 +88,12 @@ export default function MenuDrawer({
           </div>
         </section>
 
-        <section className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border-color)" }}>
+        <section
+          className="mt-auto space-y-2.5 border-t pt-4"
+          style={{ borderColor: "var(--border-color)" }}
+        >
           {runtimeMode === "standalone" && (
-            <div className="space-y-2">
+            <div className="mb-2 space-y-2">
               <label className="flex items-center gap-1.5 text-xs font-medium">
                 <KeyRound className="h-3.5 w-3.5 text-amber-400" />
                 Firebase API Key
@@ -121,11 +118,27 @@ export default function MenuDrawer({
           <button
             type="button"
             onClick={onClearCache}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/15 py-2.5 text-xs font-semibold text-amber-400 transition hover:bg-amber-500/25"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 py-2.5 text-xs font-semibold text-amber-600 transition hover:bg-amber-500/20"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Xoá Cache & Lịch sử
           </button>
+
+          {user && (
+            <button
+              type="button"
+              onClick={() => {
+                onLogout();
+                onClose();
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-rose-500/35 bg-rose-500/10 py-2.5 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Đăng xuất
+            </button>
+          )}
+
+          <p className="theme-muted pt-1 text-center text-[11px]">© Locket Tuco</p>
         </section>
       </aside>
     </div>

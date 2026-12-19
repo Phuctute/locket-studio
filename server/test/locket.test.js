@@ -95,12 +95,12 @@ describe("API routes", () => {
     assert.equal(json.apiKeyConfigured, false);
   });
 
-  it("GET / serves built Locket Studio web app HTML", async () => {
+  it("GET / serves built Locket Tuco web app HTML", async () => {
     const res = await fetch(`${baseUrl}/`);
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type") || "", /text\/html/);
     const html = await res.text();
-    assert.match(html, /Locket Studio/);
+    assert.match(html, /Locket Tuco/);
   });
 
   it("POST /api/auth/login rejects incomplete body with 400", async () => {
@@ -147,5 +147,18 @@ describe("API routes", () => {
 
     const r3 = await fetch(`${baseUrl}/api/locket/moments/abc123`, { method: "DELETE" });
     assert.equal(r3.status, 401);
+
+    const r4 = await fetch(`${baseUrl}/api/locket/conversations`);
+    assert.equal(r4.status, 401);
+
+    const r5 = await fetch(`${baseUrl}/api/locket/messages?conversationId=c1`);
+    assert.equal(r5.status, 401);
+
+    const r6 = await fetch(`${baseUrl}/api/locket/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receiverUid: "u2", text: "hi" }),
+    });
+    assert.equal(r6.status, 401);
   });
 });

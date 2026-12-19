@@ -1,8 +1,8 @@
 {
-  "name": "Locket Studio",
-  "short_name": "Locket Studio",
+  "name": "Locket Tuco",
+  "short_name": "Locket Tuco",
   "start_url": "./",
   "display": "standalone",
-  "theme_color": "#09090b",
-  "background_color": "#09090b"
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff"
 }

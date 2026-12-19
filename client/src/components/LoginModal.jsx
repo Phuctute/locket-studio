@@ -72,7 +72,7 @@ export default function LoginModal({
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br from-[#FFB800] to-[#FF8A00] text-white shadow-lg shadow-amber-500/25">
             <Heart className="h-6 w-6 fill-white" />
           </div>
-          <h2 className="font-display text-xl font-bold">Đăng Nhập Locket</h2>
+          <h2 className="font-display text-xl font-bold">Đăng Nhập Locket Tuco</h2>
           <p className="theme-muted text-xs">Đăng ảnh & video trực tiếp từ trình duyệt</p>
         </div>
 

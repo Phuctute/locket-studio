@@ -149,6 +149,60 @@ export const createApp = () => {
     }
   });
 
+  app.get("/api/locket/conversations", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem tin nhắn." });
+      }
+      const conversations = await locketService.getConversations({ userId, idToken });
+      return res.json({ conversations });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/locket/messages", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem tin nhắn." });
+      }
+      const conversationId = req.query?.conversationId ? String(req.query.conversationId) : null;
+      const otherUserId = req.query?.otherUserId ? String(req.query.otherUserId) : null;
+      if (!conversationId && !otherUserId) {
+        return res.status(400).json({ message: "Thiếu conversationId hoặc otherUserId." });
+      }
+      const messages = await locketService.getMessages({
+        userId,
+        idToken,
+        conversationId,
+        otherUserId,
+      });
+      return res.json({ messages });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/messages", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để gửi tin nhắn." });
+      }
+      const receiverUid = String(req.body?.receiverUid || "").trim();
+      const text = String(req.body?.text || "").trim();
+      if (!receiverUid || !text) {
+        return res.status(400).json({ message: "Thiếu người nhận hoặc nội dung tin nhắn." });
+      }
+      const message = await locketService.sendMessage({ userId, idToken, receiverUid, text });
+      return res.json({ ok: true, message });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.post("/api/locket/upload", upload.single("media"), async (req, res, next) => {
     const file = req.file;
     try {

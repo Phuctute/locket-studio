@@ -102,6 +102,48 @@ export const deleteMoment = async (user, momentUid, { mode = "backend" } = {}) =
   return parseJsonSafe(res);
 };
 
+export const fetchConversations = async (user, { mode = "backend" } = {}) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) return [];
+  const res = await fetch("/api/locket/conversations", { headers: authHeaders(user) });
+  const data = await parseJsonSafe(res);
+  return Array.isArray(data.conversations) ? data.conversations : [];
+};
+
+export const fetchMessages = async (
+  user,
+  { conversationId = null, otherUserId = null } = {},
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) return [];
+  const params = new URLSearchParams();
+  if (conversationId) params.set("conversationId", conversationId);
+  if (otherUserId) params.set("otherUserId", otherUserId);
+  const res = await fetch(`/api/locket/messages?${params.toString()}`, {
+    headers: authHeaders(user),
+  });
+  const data = await parseJsonSafe(res);
+  return Array.isArray(data.messages) ? data.messages : [];
+};
+
+export const sendChatMessage = async (
+  user,
+  { receiverUid, text },
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    throw new Error("Tính năng nhắn tin yêu cầu backend Locket Tuco.");
+  }
+  const res = await fetch("/api/locket/messages", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ receiverUid, text }),
+  });
+  return parseJsonSafe(res);
+};
+
 export const uploadMoment = async ({
   file,
   caption,

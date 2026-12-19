@@ -65,8 +65,10 @@ const createClient = ({ userId = null, idToken = null, refreshToken = null } = {
   }
   if (refreshToken) client.session.refreshToken = refreshToken;
 
-  // Stateless server: never write per-user history JSON files to disk
+  // Stateless server: never write per-user history/chat JSON files to disk
   client.moments.recordPostedMoment = () => {};
+  client.chat.recordMessage = () => {};
+  client.chat._saveHistory = () => {};
   return client;
 };
 
@@ -365,6 +367,81 @@ export const deleteMoment = async ({ userId, idToken, momentUid }) => {
   try {
     await client.moments.delete(momentUid);
     return { ok: true };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const getConversations = async ({ userId, idToken }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const [convs, friends] = await Promise.all([
+      client.chat.getConversations(),
+      client.friends.getAllFriends().catch(() => []),
+    ]);
+    const peerMap = new Map(
+      (Array.isArray(friends) ? friends : [])
+        .filter((f) => f && f.uid)
+        .map((f) => [f.uid, normalizeProfile(f)])
+    );
+    return (Array.isArray(convs) ? convs : [])
+      .map((c) => {
+        const peer = peerMap.get(c.peer_uid) || {
+          uid: c.peer_uid || "",
+          name: c.peer_uid ? c.peer_uid.slice(0, 8) : "Bạn bè",
+          username: "",
+          avatar: "",
+        };
+        const ts = c.latest_message?.timestamp || "";
+        return {
+          id: c.conversation_id,
+          peer,
+          unreadCount: c.unread_count || 0,
+          isRead: c.is_read !== false,
+          latestText: c.latest_message?.text || "",
+          latestSenderUid: c.latest_message?.sender_uid || "",
+          latestTimestamp: ts,
+        };
+      })
+      .sort((a, b) => String(b.latestTimestamp).localeCompare(String(a.latestTimestamp)));
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const getMessages = async ({ userId, idToken, conversationId, otherUserId }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const msgs = await client.chat.fetchMessagesFromServer({
+      conversationId: conversationId || null,
+      otherUserId: otherUserId || null,
+    });
+    return (Array.isArray(msgs) ? msgs : []).map((m) => ({
+      id: m.message_id || m.client_token || "",
+      conversationId: m.conversation_id,
+      senderUid: m.sender_uid,
+      isMe: Boolean(m.is_me),
+      text: m.text || "",
+      reaction: m.reaction || null,
+      timestamp: m.timestamp || "",
+    }));
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const sendMessage = async ({ userId, idToken, receiverUid, text }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const res = await client.chat.sendMessage({ receiverUid, text });
+    return {
+      ok: true,
+      id: res?.msg_id || res?.client_token || "",
+      conversationId: res?.conversation_uid || "",
+      text,
+      isMe: true,
+      timestamp: new Date().toISOString(),
+    };
   } catch (err) {
     throw mapErrorStatus(err);
   }

@@ -12,8 +12,8 @@
   --text-main: #141416;
   --text-muted: #71717a;
   --border-color: rgba(20, 20, 22, 0.09);
-  --shutter-inner: #141416;
-  --shutter-ring: #9ca3af;
+  --shutter-inner: #ffffff;
+  --shutter-ring: #ffd233;
   --accent-1: #ffb800;
   --accent-2: #ff8a00;
   --accent-text: #141416;
@@ -28,8 +28,8 @@
   --text-main: #f4f4f5;
   --text-muted: #a1a1aa;
   --border-color: rgba(255, 255, 255, 0.1);
-  --shutter-inner: #ffffff;
-  --shutter-ring: #71717a;
+  --shutter-inner: #f4f4f5;
+  --shutter-ring: #ffd233;
   --accent-1: #ffb800;
   --accent-2: #ff8a00;
   --accent-text: #141416;

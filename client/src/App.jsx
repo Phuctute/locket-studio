@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
-  Heart,
+  Home,
   Loader2,
   Menu,
+  MessageCircle,
   Plus,
   RefreshCw,
   Sparkles,
@@ -15,17 +17,22 @@ import {
   Video,
   X,
 } from "lucide-react";
+import ChatView from "./components/ChatView.jsx";
 import LocketPreview from "./components/LocketPreview.jsx";
 import LoginModal from "./components/LoginModal.jsx";
 import MenuDrawer from "./components/MenuDrawer.jsx";
 import OverlayPicker from "./components/OverlayPicker.jsx";
+import StreakCalendarView from "./components/StreakCalendarView.jsx";
 import { OVERLAY_THEMES, getCurrentTimeLabel } from "./constants/themes.js";
 import {
   deleteMoment,
   detectRuntime,
+  fetchConversations,
   fetchFriends,
+  fetchMessages,
   fetchMoments,
   refreshSession,
+  sendChatMessage,
   uploadMoment,
 } from "./services/api.js";
 import { createSmallThumbDataUrl, cropImageToSquareWebp } from "./utils/imageCrop.js";
@@ -81,10 +88,16 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("camera"); // "calendar" | "camera" | "chat"
   const [friendsLoading, setFriendsLoading] = useState(false);
   const [liveMoments, setLiveMoments] = useState([]);
   const [momentsLoading, setMomentsLoading] = useState(false);
   const [momentsPageToken, setMomentsPageToken] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [activeConv, setActiveConv] = useState(null);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatMessagesLoading, setChatMessagesLoading] = useState(false);
   const [selectedMoment, setSelectedMoment] = useState(null);
   const isLiveBackend = Boolean(user && !user.isDemo && runtimeMode === "backend");
 
@@ -150,6 +163,9 @@ export default function App() {
       localStorage.removeItem(USER_STORAGE_KEY);
       setLiveMoments([]);
       setMomentsPageToken(null);
+      setConversations([]);
+      setActiveConv(null);
+      setChatMessages([]);
       setSelectedFriendUids([]);
     }
   };
@@ -245,6 +261,84 @@ export default function App() {
       setMomentsLoading(false);
     }
   };
+
+  const loadConversations = async (targetUser = user) => {
+    if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
+    setConversationsLoading(true);
+    try {
+      const list = await withAuthRetry(
+        (u) => fetchConversations(u, { mode: runtimeMode }),
+        targetUser
+      );
+      setConversations(list);
+    } catch (err) {
+      showToast("error", err.message || "Không thể tải hội thoại.");
+    } finally {
+      setConversationsLoading(false);
+    }
+  };
+
+  const handleSelectConv = async (conv) => {
+    setActiveConv(conv);
+    setChatMessages([]);
+    setChatMessagesLoading(true);
+    try {
+      const msgs = await withAuthRetry((u) =>
+        fetchMessages(
+          u,
+          { conversationId: conv.id, otherUserId: conv.peer?.uid },
+          { mode: runtimeMode }
+        )
+      );
+      setChatMessages(msgs);
+    } catch (err) {
+      showToast("error", err.message || "Không thể tải tin nhắn.");
+    } finally {
+      setChatMessagesLoading(false);
+    }
+  };
+
+  const handleSendChatMessage = async (receiverUid, text) => {
+    try {
+      const res = await withAuthRetry((u) =>
+        sendChatMessage(u, { receiverUid, text }, { mode: runtimeMode })
+      );
+      const sent = res.message || {
+        id: crypto.randomUUID(),
+        isMe: true,
+        text,
+        timestamp: new Date().toISOString(),
+      };
+      setChatMessages((prev) => [...prev, sent]);
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.peer?.uid === receiverUid
+            ? { ...c, latestText: text, latestTimestamp: sent.timestamp, isRead: true }
+            : c
+        )
+      );
+    } catch (err) {
+      showToast("error", err.message || "Không thể gửi tin nhắn.");
+    }
+  };
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    if (tab !== "chat") setActiveConv(null);
+    if (tab === "calendar" && isLiveBackend && liveMoments.length === 0) {
+      loadMoments({ append: false });
+    }
+    if (tab === "chat" && isLiveBackend && conversations.length === 0) {
+      loadConversations();
+    }
+  };
+
+  // Sync friend count once when backend mode is detected and user is signed in
+  useEffect(() => {
+    if (isLiveBackend && savedFriends.length === 0) {
+      loadFriends();
+    }
+  }, [runtimeMode, user?.localId]);
 
   const handleOpenRecipients = () => {
     setRecipientsOpen(true);
@@ -380,7 +474,9 @@ export default function App() {
       ? "Riêng tư"
       : recipientMode === "selected" && selectedFriendUids.length > 0
         ? `${selectedFriendUids.length} người bạn`
-        : "Tất cả bạn bè";
+        : savedFriends.length > 0
+          ? `${savedFriends.length} người bạn`
+          : "Tất cả bạn bè";
 
   const handleSend = async () => {
     if (!file) {
@@ -464,13 +560,13 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Full-width Borderless Top Header — matches locket.top/locket */}
+      {/* Full-width Borderless Top Header — Locket Tuco minimalist style */}
       <header className="theme-header flex w-full items-center justify-between px-4 py-3 sm:px-6">
         <button
           type="button"
-          onClick={() => (user ? saveUser(null) : setLoginOpen(true))}
-          title={user ? `${user.displayName || user.email} (nhấn để đăng xuất)` : "Đăng nhập Locket"}
-          className="theme-pill flex h-10 w-10 items-center justify-center overflow-hidden rounded-full ring-2 ring-indigo-300/70 transition hover:opacity-85"
+          onClick={() => (user ? handleTabChange("calendar") : setLoginOpen(true))}
+          title={user ? `${user.displayName || user.email} (xem lịch chuỗi)` : "Đăng nhập Locket Tuco"}
+          className="theme-pill flex h-10 w-10 items-center justify-center overflow-hidden rounded-full ring-2 ring-[#FFD233]/70 transition hover:opacity-85"
         >
           {user ? (
             user.isDemo ? (
@@ -510,63 +606,116 @@ export default function App() {
         </button>
       </header>
 
-      {/* Main Centered Camera Studio */}
-      <main className="flex flex-1 flex-col items-center justify-start px-4 pb-6 pt-1">
-        {/* Display Title with Heart O — L♡CKET CAMERA */}
-        <h1 className="font-display mb-5 flex items-center justify-center gap-0.5 text-[28px] font-bold tracking-wide sm:text-[32px]">
-          <span>L</span>
-          <Heart className="h-[22px] w-[22px] translate-y-[1px] stroke-[2.5]" />
-          <span>CKET CAMERA</span>
-        </h1>
-
-        <LocketPreview
-          file={file}
-          previewUrl={previewUrl}
-          isVideo={isVideo}
-          caption={caption}
-          theme={activeTheme}
-          customColors={customColors}
-          zoom={zoom}
-          offset={offset}
-          filterId={filterId}
-          sending={sending}
-          onFilterChange={setFilterId}
-          onZoomChange={setZoom}
-          onOffsetChange={setOffset}
-          onSelectFile={handleSelectFile}
-          onClear={handleClearMedia}
-          onSend={handleSend}
+      {/* Main View by Bottom Tab */}
+      {activeTab === "calendar" ? (
+        <StreakCalendarView
+          user={user}
+          moments={isLiveBackend ? liveMoments : history}
+          loading={momentsLoading}
+          onRefresh={() => loadMoments({ append: false })}
+          onSelectMoment={setSelectedMoment}
+          onOpenLogin={() => setLoginOpen(true)}
         />
+      ) : activeTab === "chat" ? (
+        <ChatView
+          user={user}
+          conversations={conversations}
+          activeConv={activeConv}
+          messages={chatMessages}
+          loading={conversationsLoading}
+          messagesLoading={chatMessagesLoading}
+          onRefresh={() => loadConversations()}
+          onSelectConv={handleSelectConv}
+          onBack={() => setActiveConv(null)}
+          onSendMessage={handleSendChatMessage}
+          onOpenLogin={() => setLoginOpen(true)}
+        />
+      ) : (
+        <main className="flex flex-1 flex-col items-center justify-center px-4 pb-24 pt-1">
+          <LocketPreview
+            file={file}
+            previewUrl={previewUrl}
+            isVideo={isVideo}
+            caption={caption}
+            theme={activeTheme}
+            customColors={customColors}
+            zoom={zoom}
+            offset={offset}
+            filterId={filterId}
+            sending={sending}
+            onFilterChange={setFilterId}
+            onZoomChange={setZoom}
+            onOffsetChange={setOffset}
+            onSelectFile={handleSelectFile}
+            onClear={handleClearMedia}
+            onSend={handleSend}
+          />
 
-        {/* Caption & Overlay Picker — ONLY shown in Post-Edit mode */}
-        {previewUrl ? (
-          <div className="mt-5 w-full">
-            <OverlayPicker
-              caption={caption}
-              onCaptionChange={setCaption}
-              selectedThemeId={themeId}
-              onSelectTheme={handleSelectTheme}
-              customColors={customColors}
-              onCustomColorsChange={setCustomColors}
-            />
-          </div>
-        ) : (
-          /* Bottom "Lịch sử ⌄" trigger — matches locket.top/locket */
-          <button
-            type="button"
-            onClick={handleOpenHistory}
-            className="mt-5 flex flex-col items-center gap-0.5 text-sm font-semibold transition hover:opacity-70"
-          >
-            <span>
-              Lịch sử
-              {(isLiveBackend ? liveMoments.length : history.length) > 0
-                ? ` (${isLiveBackend ? liveMoments.length : history.length})`
-                : ""}
-            </span>
-            <ChevronDown className="h-5 w-5" />
-          </button>
-        )}
-      </main>
+          {/* Caption & Overlay Picker — ONLY shown in Post-Edit mode */}
+          {previewUrl ? (
+            <div className="mt-5 w-full">
+              <OverlayPicker
+                caption={caption}
+                onCaptionChange={setCaption}
+                selectedThemeId={themeId}
+                onSelectTheme={handleSelectTheme}
+                customColors={customColors}
+                onCustomColorsChange={setCustomColors}
+              />
+            </div>
+          ) : (
+            /* Bottom "Lịch sử ⌄" trigger — matches locket-dio.com/locket */
+            <button
+              type="button"
+              onClick={handleOpenHistory}
+              className="mt-5 flex flex-col items-center gap-0.5 text-sm font-semibold transition hover:opacity-70"
+            >
+              <span>
+                Lịch sử
+                {(isLiveBackend ? liveMoments.length : history.length) > 0
+                  ? ` (${isLiveBackend ? liveMoments.length : history.length})`
+                  : ""}
+              </span>
+              <ChevronDown className="h-5 w-5" />
+            </button>
+          )}
+        </main>
+      )}
+
+      {/* Floating 3-Tab Bottom Navigation Pill */}
+      {!previewUrl && (
+        <nav
+          aria-label="Điều hướng chính"
+          className="theme-pill fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 rounded-full p-1.5 shadow-lg shadow-black/10"
+        >
+          {[
+            { id: "calendar", label: "Lịch chuỗi", Icon: CalendarDays },
+            { id: "camera", label: "Camera", Icon: Home },
+            { id: "chat", label: "Tin nhắn", Icon: MessageCircle },
+          ].map(({ id, label, Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleTabChange(id)}
+                aria-label={label}
+                title={label}
+                className={`flex h-11 w-14 items-center justify-center rounded-full transition ${
+                  active ? "shadow-sm" : "theme-muted hover:opacity-80"
+                }`}
+                style={
+                  active
+                    ? { backgroundColor: "var(--bg-card)", color: "#F59E0B" }
+                    : undefined
+                }
+              >
+                <Icon className={`h-5 w-5 ${active ? "stroke-[2.4]" : "stroke-[2]"}`} />
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Recipients Bottom Sheet ("Gửi đến...") */}
       {recipientsOpen && (
@@ -931,6 +1080,12 @@ export default function App() {
         uiTheme={uiTheme}
         onSelectUiTheme={setUiTheme}
         runtimeMode={runtimeMode}
+        user={user}
+        onLogout={() => {
+          saveUser(null);
+          setActiveTab("camera");
+          showToast("success", "Đã đăng xuất.");
+        }}
         savedApiKey={savedApiKey}
         onSaveApiKey={handleSaveApiKey}
         onClearCache={handleClearCache}
