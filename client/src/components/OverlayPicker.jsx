@@ -8,21 +8,24 @@ export default function OverlayPicker({
   onSelectTheme,
   customColors,
   onCustomColorsChange,
+  showCaptionInput = true,
 }) {
   const appendEmoji = (emoji) => {
     onCaptionChange(`${caption}${emoji}`.slice(0, 100));
   };
 
   return (
-    <div className="mx-auto w-[min(88vw,380px)] space-y-2.5">
-      <input
-        type="text"
-        maxLength={100}
-        value={caption}
-        onChange={(e) => onCaptionChange(e.target.value)}
-        placeholder="Thêm tin nhắn..."
-        className="theme-input w-full rounded-full px-4 py-2.5 text-center text-sm outline-none transition focus:ring-2 focus:ring-amber-400/50"
-      />
+    <div className="mx-auto w-[min(92vw,390px)] space-y-2.5">
+      {showCaptionInput && (
+        <input
+          type="text"
+          maxLength={100}
+          value={caption}
+          onChange={(e) => onCaptionChange(e.target.value)}
+          placeholder="Thêm tin nhắn..."
+          className="theme-input w-full rounded-full px-4 py-2.5 text-center text-sm outline-none transition focus:ring-2 focus:ring-amber-400/50"
+        />
+      )}
 
       {/* Quick emojis */}
       <div className="no-scrollbar flex items-center justify-center gap-1.5 overflow-x-auto">

@@ -3,7 +3,6 @@ import {
   Camera,
   ImagePlus,
   Loader2,
-  Move,
   RefreshCw,
   Send,
   Sparkles,
@@ -17,10 +16,7 @@ import { PHOTO_FILTERS, getFilterCss } from "../utils/imageCrop.js";
 const ZOOM_STEPS = [1, 1.5, 2];
 const TIMER_STEPS = [0, 3, 5];
 
-const formatMb = (bytes) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-
 export default function LocketPreview({
-  file,
   previewUrl,
   isVideo,
   caption,
@@ -30,6 +26,9 @@ export default function LocketPreview({
   offset,
   filterId,
   sending,
+  showTools,
+  onToggleTools,
+  onCaptionChange,
   onFilterChange,
   onZoomChange,
   onOffsetChange,
@@ -110,12 +109,6 @@ export default function LocketPreview({
     },
     [stopCamera]
   );
-
-  const displayText = caption.trim()
-    ? theme.prefix && !caption.trim().startsWith(theme.prefix.trim())
-      ? `${theme.prefix}${caption.trim()}`
-      : caption.trim()
-    : "";
 
   const handleDrop = (e) => {
     e.preventDefault();
@@ -241,6 +234,9 @@ export default function LocketPreview({
     dragRef.current = null;
   };
 
+  const isDefaultCaptionStyle = !customColors?.enabled && theme?.id === "gold";
+  const hasOverlayStyle = caption.trim().length > 0 && !isDefaultCaptionStyle;
+
   const filterCss = getFilterCss(filterId);
 
   return (
@@ -268,69 +264,62 @@ export default function LocketPreview({
         }}
         onDragLeave={() => setIsDraggingOver(false)}
         onDrop={handleDrop}
-        className={`relative aspect-square w-[min(90vw,390px)] overflow-hidden rounded-[56px] bg-[#1f2937] shadow-lg shadow-black/10 transition ${
+        className={`relative aspect-square w-[min(92vw,390px)] overflow-hidden rounded-[56px] bg-[#1f2937] shadow-lg shadow-black/10 transition ${
           isDraggingOver ? "ring-4 ring-[#FFD233]" : ""
         }`}
       >
-        {/* Top-left: Flash */}
-        {!isVideo && (
-          <button
-            type="button"
-            onClick={() => setFlashOn((v) => !v)}
-            aria-label="Đèn flash"
-            title={flashOn ? "Đang bật flash" : "Bật flash"}
-            className={`absolute left-5 top-5 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition ${
-              flashOn ? "bg-[#FFD233] text-zinc-950" : "bg-black/30 text-white hover:bg-black/45"
-            }`}
-          >
-            <Zap className={`h-4 w-4 ${flashOn ? "fill-zinc-950" : "fill-white"}`} />
-          </button>
-        )}
+        {/* Camera-only corner controls (hidden on post-capture Send screen) */}
+        {!previewUrl && !isVideo && (
+          <>
+            <button
+              type="button"
+              onClick={() => setFlashOn((v) => !v)}
+              aria-label="Đèn flash"
+              title={flashOn ? "Đang bật flash" : "Bật flash"}
+              className={`absolute left-5 top-5 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition ${
+                flashOn ? "bg-[#FFD233] text-zinc-950" : "bg-black/30 text-white hover:bg-black/45"
+              }`}
+            >
+              <Zap className={`h-4 w-4 ${flashOn ? "fill-zinc-950" : "fill-white"}`} />
+            </button>
 
-        {/* Top-right: Timer */}
-        {!isVideo && !previewUrl && (
-          <button
-            type="button"
-            onClick={handleCycleTimer}
-            aria-label="Hẹn giờ chụp"
-            title="Hẹn giờ chụp (0s / 3s / 5s)"
-            className={`absolute right-5 top-5 z-20 flex h-9 min-w-[36px] items-center justify-center gap-0.5 rounded-full px-2 text-xs font-bold backdrop-blur-md transition ${
-              timerSec > 0 ? "bg-[#FFD233] text-zinc-950" : "bg-black/30 text-white hover:bg-black/45"
-            }`}
-          >
-            <Timer className="h-4 w-4" />
-            {timerSec > 0 && <span>{timerSec}s</span>}
-          </button>
-        )}
+            <button
+              type="button"
+              onClick={handleCycleTimer}
+              aria-label="Hẹn giờ chụp"
+              title="Hẹn giờ chụp (0s / 3s / 5s)"
+              className={`absolute right-5 top-5 z-20 flex h-9 min-w-[36px] items-center justify-center gap-0.5 rounded-full px-2 text-xs font-bold backdrop-blur-md transition ${
+                timerSec > 0 ? "bg-[#FFD233] text-zinc-950" : "bg-black/30 text-white hover:bg-black/45"
+              }`}
+            >
+              <Timer className="h-4 w-4" />
+              {timerSec > 0 && <span>{timerSec}s</span>}
+            </button>
 
-        {/* Bottom-center: Zoom */}
-        {!isVideo && (
-          <button
-            type="button"
-            onClick={handleCycleZoom}
-            aria-label="Mức zoom"
-            title="Đổi mức zoom (1x / 1.5x / 2x)"
-            className="absolute bottom-5 left-1/2 z-20 flex h-9 -translate-x-1/2 items-center justify-center rounded-full bg-black/30 px-3 text-xs font-bold text-white backdrop-blur-md transition hover:bg-black/45"
-          >
-            {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
-          </button>
-        )}
+            <button
+              type="button"
+              onClick={handleCycleZoom}
+              aria-label="Mức zoom"
+              title="Đổi mức zoom (1x / 1.5x / 2x)"
+              className="absolute bottom-5 left-1/2 z-20 flex h-9 -translate-x-1/2 items-center justify-center rounded-full bg-black/30 px-3 text-xs font-bold text-white backdrop-blur-md transition hover:bg-black/45"
+            >
+              {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
+            </button>
 
-        {/* Bottom-right: Filter toggle */}
-        {!isVideo && (
-          <button
-            type="button"
-            onClick={handleCycleFilter}
-            aria-label="Chọn filter"
-            title="Chọn bộ lọc màu"
-            className={`absolute bottom-5 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition ${
-              filterId !== "none" || showFilters
-                ? "bg-[#FFD233] text-zinc-950"
-                : "bg-black/30 text-white hover:bg-black/45"
-            }`}
-          >
-            <Sparkles className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={handleCycleFilter}
+              aria-label="Chọn filter"
+              title="Chọn bộ lọc màu"
+              className={`absolute bottom-5 right-5 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition ${
+                filterId !== "none" || showFilters
+                  ? "bg-[#FFD233] text-zinc-950"
+                  : "bg-black/30 text-white hover:bg-black/45"
+              }`}
+            >
+              <Sparkles className="h-4 w-4" />
+            </button>
+          </>
         )}
 
         {/* Timer countdown overlay */}
@@ -368,23 +357,24 @@ export default function LocketPreview({
               </div>
             )}
 
-            {!isVideo && (
-              <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-1 text-[10px] font-medium text-white/90 backdrop-blur-md">
-                <Move className="h-3 w-3" />
-                Kéo để căn
-              </div>
-            )}
-
-            {displayText && (
-              <div className="pointer-events-none absolute inset-x-4 bottom-16 z-10 flex justify-center">
-                <div
-                  className="max-w-[92%] break-words rounded-full px-4 py-2 text-center text-sm font-semibold shadow-xl"
-                  style={buildOverlayStyle(theme, customColors)}
-                >
-                  {displayText}
-                </div>
-              </div>
-            )}
+            {/* Inline caption pill right inside photo (matches locket-dio.com/locket) */}
+            <div className="absolute inset-x-4 bottom-5 z-10 flex justify-center">
+              <input
+                type="text"
+                maxLength={100}
+                value={caption}
+                onChange={(e) => onCaptionChange(e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                placeholder="Nhập tin nhắn..."
+                size={Math.max(12, Math.min(28, (caption || "Nhập tin nhắn...").length))}
+                className={`max-w-[90%] rounded-full px-4 py-2 text-center text-sm font-semibold outline-none backdrop-blur-md transition ${
+                  hasOverlayStyle
+                    ? "shadow-xl"
+                    : "bg-black/30 text-white placeholder:text-white/80 focus:bg-black/45"
+                }`}
+                style={hasOverlayStyle ? buildOverlayStyle(theme, customColors) : undefined}
+              />
+            </div>
           </>
         ) : cameraActive ? (
           <div className="relative h-full w-full bg-black">
@@ -419,36 +409,8 @@ export default function LocketPreview({
         )}
       </div>
 
-      {/* File size & filters — only in Post-Edit */}
-      {previewUrl && file && (
-        <div className="-mt-3 flex w-[min(88vw,380px)] flex-col items-center gap-2">
-          <p className="theme-muted text-[11px] font-medium">
-            Dung lượng {isVideo ? "video" : "ảnh"}: <span className="font-semibold">{formatMb(file.size)}</span>
-          </p>
-          {!isVideo && (
-            <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
-              {PHOTO_FILTERS.map((f) => {
-                const active = filterId === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => onFilterChange(f.id)}
-                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                      active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Minimalist 3-Button Bar — exact locket.top/locket style */}
-      <div className="flex w-full max-w-[260px] items-center justify-between">
+      {/* Minimalist 3-Button Bar — clean locket-dio.com/locket style */}
+      <div className="flex w-full max-w-[290px] items-center justify-between">
         {previewUrl ? (
           <>
             <button
@@ -456,10 +418,10 @@ export default function LocketPreview({
               onClick={onClear}
               disabled={sending}
               aria-label="Huỷ"
-              title="Huỷ / Chọn lại"
+              title="Huỷ / Chụp lại"
               className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70 disabled:opacity-40"
             >
-              <X className="h-7 w-7 stroke-[2]" />
+              <X className="h-8 w-8 stroke-[2]" />
             </button>
 
             <button
@@ -468,27 +430,26 @@ export default function LocketPreview({
               disabled={sending}
               aria-label="Gửi lên Locket"
               title="Gửi lên Locket"
-              className="flex h-[80px] w-[80px] items-center justify-center rounded-full border-[4.5px] p-1.5 shadow-sm transition active:scale-95 disabled:opacity-60"
-              style={{ borderColor: "var(--shutter-ring)" }}
+              className="theme-pill flex h-[84px] w-[84px] items-center justify-center rounded-full shadow-sm transition hover:opacity-90 active:scale-95 disabled:opacity-60"
             >
-              <span className="flex h-full w-full items-center justify-center rounded-full bg-[#FFD233] text-zinc-950">
-                {sending ? (
-                  <Loader2 className="h-6 w-6 animate-spin" />
-                ) : (
-                  <Send className="h-6 w-6" />
-                )}
-              </span>
+              {sending ? (
+                <Loader2 className="h-7 w-7 animate-spin" />
+              ) : (
+                <Send className="h-8 w-8 stroke-[1.9]" />
+              )}
             </button>
 
             <button
               type="button"
-              onClick={() => inputRef.current?.click()}
+              onClick={onToggleTools}
               disabled={sending}
-              aria-label="Đổi ảnh"
-              title="Đổi ảnh / video"
-              className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70 disabled:opacity-40"
+              aria-label="Chỉnh màu và bộ lọc"
+              title="Tuỳ chỉnh màu chữ & bộ lọc"
+              className={`flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-75 disabled:opacity-40 ${
+                showTools || filterId !== "none" || customColors?.enabled ? "text-amber-500" : ""
+              }`}
             >
-              <ImagePlus className="h-7 w-7 stroke-[1.9]" />
+              <Sparkles className="h-7 w-7 stroke-[1.9]" />
             </button>
           </>
         ) : (

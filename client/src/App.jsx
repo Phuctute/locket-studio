@@ -4,8 +4,10 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronDown,
+  Download,
   Home,
   Loader2,
+  Lock,
   Menu,
   MessageCircle,
   Plus,
@@ -35,7 +37,11 @@ import {
   sendChatMessage,
   uploadMoment,
 } from "./services/api.js";
-import { createSmallThumbDataUrl, cropImageToSquareWebp } from "./utils/imageCrop.js";
+import {
+  PHOTO_FILTERS,
+  createSmallThumbDataUrl,
+  cropImageToSquareWebp,
+} from "./utils/imageCrop.js";
 
 const USER_STORAGE_KEY = "locket_studio_user";
 const HISTORY_STORAGE_KEY = "locket_studio_history";
@@ -114,6 +120,7 @@ export default function App() {
   });
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [showSendTools, setShowSendTools] = useState(false);
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -405,6 +412,7 @@ export default function App() {
     setZoom(1);
     setOffset({ x: 0, y: 0 });
     setFilterId("none");
+    setShowSendTools(false);
   };
 
   const handleClearMedia = () => {
@@ -414,6 +422,39 @@ export default function App() {
     setZoom(1);
     setOffset({ x: 0, y: 0 });
     setFilterId("none");
+    setShowSendTools(false);
+  };
+
+  const handleDownloadPreview = async () => {
+    if (!file) return;
+    try {
+      const target = isVideo
+        ? file
+        : await cropImageToSquareWebp(file, {
+            zoom,
+            offsetX: offset.x,
+            offsetY: offset.y,
+            filter: filterId,
+          });
+      const url = URL.createObjectURL(target);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `locket-tuco-${Date.now()}.${isVideo ? "mp4" : "webp"}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      showToast("error", "Không thể tải file về máy.");
+    }
+  };
+
+  const handleQuickFriendToggle = (uid) => {
+    const next = selectedFriendUids.includes(uid)
+      ? selectedFriendUids.filter((id) => id !== uid)
+      : [...selectedFriendUids, uid];
+    setSelectedFriendUids(next);
+    setRecipientMode(next.length > 0 ? "selected" : "all");
   };
 
   const handleSelectTheme = (theme) => {
@@ -558,53 +599,71 @@ export default function App() {
     }
   };
 
+  const isSendScreen = Boolean(previewUrl && activeTab === "camera");
+
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Full-width Borderless Top Header — Locket Tuco minimalist style */}
-      <header className="theme-header flex w-full items-center justify-between px-4 py-3 sm:px-6">
-        <button
-          type="button"
-          onClick={() => (user ? handleTabChange("calendar") : setLoginOpen(true))}
-          title={user ? `${user.displayName || user.email} (xem lịch chuỗi)` : "Đăng nhập Locket Tuco"}
-          className="theme-pill flex h-10 w-10 items-center justify-center overflow-hidden rounded-full ring-2 ring-[#FFD233]/70 transition hover:opacity-85"
-        >
-          {user ? (
-            user.isDemo ? (
-              <Sparkles className="h-4 w-4 text-amber-500" />
-            ) : user.profilePicture ? (
-              <img
-                src={user.profilePicture}
-                alt={user.displayName || "Avatar"}
-                className="h-full w-full object-cover"
-              />
+      {/* Top Header — switches to clean "Gửi đến..." with download icon on post-capture Send screen */}
+      {isSendScreen ? (
+        <header className="theme-header flex w-full items-center justify-between px-4 py-3 sm:px-6">
+          <div className="h-10 w-10" aria-hidden="true" />
+          <h1 className="font-display text-xl font-bold tracking-tight">Gửi đến...</h1>
+          <button
+            type="button"
+            onClick={handleDownloadPreview}
+            aria-label="Tải về"
+            title="Tải ảnh / video về máy"
+            className="flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-70"
+          >
+            <Download className="h-6 w-6 stroke-[2]" />
+          </button>
+        </header>
+      ) : (
+        <header className="theme-header flex w-full items-center justify-between px-4 py-3 sm:px-6">
+          <button
+            type="button"
+            onClick={() => (user ? handleTabChange("calendar") : setLoginOpen(true))}
+            title={user ? `${user.displayName || user.email} (xem lịch chuỗi)` : "Đăng nhập Locket Tuco"}
+            className="theme-pill flex h-10 w-10 items-center justify-center overflow-hidden rounded-full ring-2 ring-[#FFD233]/70 transition hover:opacity-85"
+          >
+            {user ? (
+              user.isDemo ? (
+                <Sparkles className="h-4 w-4 text-amber-500" />
+              ) : user.profilePicture ? (
+                <img
+                  src={user.profilePicture}
+                  alt={user.displayName || "Avatar"}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="font-display text-sm font-bold">
+                  {(user.displayName || user.email || "L")[0].toUpperCase()}
+                </span>
+              )
             ) : (
-              <span className="font-display text-sm font-bold">
-                {(user.displayName || user.email || "L")[0].toUpperCase()}
-              </span>
-            )
-          ) : (
-            <User className="h-4 w-4 opacity-75" />
-          )}
-        </button>
+              <User className="h-4 w-4 opacity-75" />
+            )}
+          </button>
 
-        <button
-          type="button"
-          onClick={handleOpenRecipients}
-          className="theme-pill flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition hover:opacity-85"
-        >
-          <Users className="h-4 w-4" />
-          <span>{recipientLabel}</span>
-        </button>
+          <button
+            type="button"
+            onClick={handleOpenRecipients}
+            className="theme-pill flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition hover:opacity-85"
+          >
+            <Users className="h-4 w-4" />
+            <span>{recipientLabel}</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setMenuOpen(true)}
-          aria-label="Mở menu"
-          className="theme-pill flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-85"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
-      </header>
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Mở menu"
+            className="theme-pill flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-85"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </header>
+      )}
 
       {/* Main View by Bottom Tab */}
       {activeTab === "calendar" ? (
@@ -631,9 +690,12 @@ export default function App() {
           onOpenLogin={() => setLoginOpen(true)}
         />
       ) : (
-        <main className="flex flex-1 flex-col items-center justify-center px-4 pb-24 pt-1">
+        <main
+          className={`flex flex-1 flex-col items-center px-4 pt-1 ${
+            previewUrl ? "justify-start pb-6" : "justify-center pb-24"
+          }`}
+        >
           <LocketPreview
-            file={file}
             previewUrl={previewUrl}
             isVideo={isVideo}
             caption={caption}
@@ -643,6 +705,9 @@ export default function App() {
             offset={offset}
             filterId={filterId}
             sending={sending}
+            showTools={showSendTools}
+            onToggleTools={() => setShowSendTools((v) => !v)}
+            onCaptionChange={setCaption}
             onFilterChange={setFilterId}
             onZoomChange={setZoom}
             onOffsetChange={setOffset}
@@ -651,17 +716,121 @@ export default function App() {
             onSend={handleSend}
           />
 
-          {/* Caption & Overlay Picker — ONLY shown in Post-Edit mode */}
           {previewUrl ? (
-            <div className="mt-5 w-full">
-              <OverlayPicker
-                caption={caption}
-                onCaptionChange={setCaption}
-                selectedThemeId={themeId}
-                onSelectTheme={handleSelectTheme}
-                customColors={customColors}
-                onCustomColorsChange={setCustomColors}
-              />
+            <div className="mt-4 flex w-full max-w-[420px] flex-col gap-4">
+              {/* Optional styling & filter panel — toggled by the Sparkles button */}
+              {showSendTools && (
+                <div className="space-y-3">
+                  {!isVideo && (
+                    <div className="no-scrollbar flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5">
+                      {PHOTO_FILTERS.map((f) => {
+                        const active = filterId === f.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setFilterId(f.id)}
+                            className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                              active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <OverlayPicker
+                    caption={caption}
+                    onCaptionChange={setCaption}
+                    selectedThemeId={themeId}
+                    onSelectTheme={handleSelectTheme}
+                    customColors={customColors}
+                    onCustomColorsChange={setCustomColors}
+                    showCaptionInput={false}
+                  />
+                </div>
+              )}
+
+              {/* Inline horizontal recipient picker — matches locket-dio.com/locket */}
+              <div className="no-scrollbar flex items-start justify-start gap-3 overflow-x-auto px-1 pb-1 sm:justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecipientMode("private");
+                    setSelectedFriendUids([]);
+                  }}
+                  className="flex shrink-0 flex-col items-center gap-1.5"
+                >
+                  <span
+                    className={`flex h-14 w-14 items-center justify-center rounded-full border-2 p-0.5 transition ${
+                      recipientMode === "private" ? "border-[#FFD233]" : "border-zinc-300/80"
+                    }`}
+                  >
+                    <span className="theme-pill flex h-full w-full items-center justify-center rounded-full">
+                      <Lock className="h-5 w-5 opacity-75" />
+                    </span>
+                  </span>
+                  <span className="max-w-[60px] truncate text-[11px] font-medium">Riêng tư</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecipientMode("all");
+                    setSelectedFriendUids([]);
+                  }}
+                  className="flex shrink-0 flex-col items-center gap-1.5"
+                >
+                  <span
+                    className={`flex h-14 w-14 items-center justify-center rounded-full border-2 p-0.5 transition ${
+                      recipientMode === "all" ? "border-[#FFD233]" : "border-zinc-300/80"
+                    }`}
+                  >
+                    <span className="theme-pill flex h-full w-full items-center justify-center rounded-full">
+                      <Users className="h-5 w-5" />
+                    </span>
+                  </span>
+                  <span className="max-w-[60px] truncate text-[11px] font-medium">Tất cả</span>
+                </button>
+
+                {savedFriends.map((f) => {
+                  const selected =
+                    recipientMode === "selected" && selectedFriendUids.includes(f.uid);
+                  const shortName = (f.name || "").trim().split(/\s+/).slice(-2).join(" ") || "Bạn";
+                  return (
+                    <button
+                      key={f.uid}
+                      type="button"
+                      onClick={() => handleQuickFriendToggle(f.uid)}
+                      className="flex shrink-0 flex-col items-center gap-1.5"
+                    >
+                      <span
+                        className={`flex h-14 w-14 items-center justify-center rounded-full border-2 p-0.5 transition ${
+                          selected ? "border-[#FFD233]" : "border-zinc-300/70"
+                        }`}
+                      >
+                        {f.avatar ? (
+                          <img
+                            src={f.avatar}
+                            alt={f.name}
+                            className="h-full w-full rounded-full object-cover"
+                          />
+                        ) : (
+                          <span className="theme-pill flex h-full w-full items-center justify-center rounded-full text-sm font-bold">
+                            {(f.name || "B")[0].toUpperCase()}
+                          </span>
+                        )}
+                      </span>
+                      <span className="max-w-[64px] truncate text-[11px] font-medium">
+                        {shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="theme-muted pr-1 text-right text-[11px]">© Locket Tuco</p>
             </div>
           ) : (
             /* Bottom "Lịch sử ⌄" trigger — matches locket-dio.com/locket */
