@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: locket-studio
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FFMPEG_PATH
+        value: ffmpeg
+      - key: LOCKET_FIREBASE_API_KEY
+        sync: false
+      - key: LOCKET_APP_CHECK_TOKEN
+        sync: false
