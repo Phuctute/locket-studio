@@ -97,6 +97,8 @@ const OVERLAY_PREFIX = {
   time: "🕒 ",
   location: "📍 ",
   music: "🎵 ",
+  review: "⭐ ",
+  weather: "🌤️ ",
 };
 
 export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
@@ -133,7 +135,11 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
         ? "caption:location"
         : type === "music"
           ? "caption:music"
-          : "caption:standard";
+          : type === "review"
+            ? "caption:review"
+            : type === "weather"
+              ? "caption:weather"
+              : "caption:standard";
 
   return [
     {
@@ -278,7 +284,23 @@ const createMomentPost = async (idToken, payload) => {
   return response.json().catch(() => ({ ok: true }));
 };
 
-export const postImage = async ({ userId, idToken, file, caption = "", overlay = null }) => {
+const buildRecipientFields = (recipients) => {
+  const list = Array.isArray(recipients)
+    ? recipients.map((r) => String(r).trim()).filter(Boolean)
+    : [];
+  return list.length > 0
+    ? { sent_to_all: false, recipients: list }
+    : { sent_to_all: true, recipients: [] };
+};
+
+export const postImage = async ({
+  userId,
+  idToken,
+  file,
+  caption = "",
+  overlay = null,
+  recipients = [],
+}) => {
   try {
     const buffer = await fs.readFile(file.path);
     const contentType = file.mimetype?.startsWith("image/") ? file.mimetype : "image/webp";
@@ -288,7 +310,7 @@ export const postImage = async ({ userId, idToken, file, caption = "", overlay =
     const data = {
       thumbnail_url: thumbnailUrl,
       caption: String(caption || ""),
-      sent_to_all: true,
+      ...buildRecipientFields(recipients),
       ...(overlays.length > 0 ? { overlays } : {}),
     };
 
@@ -299,7 +321,14 @@ export const postImage = async ({ userId, idToken, file, caption = "", overlay =
   }
 };
 
-export const postVideo = async ({ userId, idToken, file, caption = "", overlay = null }) => {
+export const postVideo = async ({
+  userId,
+  idToken,
+  file,
+  caption = "",
+  overlay = null,
+  recipients = [],
+}) => {
   try {
     const videoBuffer = await fs.readFile(file.path);
     const thumbBuffer = await extractThumbnail(file.path);
@@ -317,8 +346,7 @@ export const postVideo = async ({ userId, idToken, file, caption = "", overlay =
       thumbnail_url: thumbnailUrl,
       video_url: videoUrl,
       md5,
-      recipients: [],
-      sent_to_all: true,
+      ...buildRecipientFields(recipients),
       caption: String(caption || ""),
       ...(overlays.length > 0 ? { overlays } : {}),
     };

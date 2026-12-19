@@ -1,3 +1,14 @@
+export const PHOTO_FILTERS = [
+  { id: "none", label: "Gốc", css: "none" },
+  { id: "warm", label: "Ấm áp", css: "sepia(0.28) saturate(1.22) brightness(1.04)" },
+  { id: "vintage", label: "Phim cũ", css: "sepia(0.45) contrast(0.95) brightness(0.96) saturate(0.85)" },
+  { id: "vivid", label: "Rực rỡ", css: "saturate(1.42) contrast(1.08)" },
+  { id: "bw", label: "Trắng đen", css: "grayscale(1) contrast(1.1)" },
+];
+
+export const getFilterCss = (filterId) =>
+  PHOTO_FILTERS.find((f) => f.id === filterId)?.css || "none";
+
 const loadImage = (src) =>
   new Promise((resolve, reject) => {
     const img = new Image();
@@ -15,7 +26,7 @@ const canvasToBlob = (canvas, type, quality) =>
  */
 export const cropImageToSquareWebp = async (
   file,
-  { zoom = 1, offsetX = 0, offsetY = 0, size = 1080 } = {}
+  { zoom = 1, offsetX = 0, offsetY = 0, filter = "none", size = 1080 } = {}
 ) => {
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -40,7 +51,9 @@ export const cropImageToSquareWebp = async (
 
     ctx.fillStyle = "#09090b";
     ctx.fillRect(0, 0, size, size);
+    ctx.filter = getFilterCss(filter);
     ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.filter = "none";
 
     let blob = await canvasToBlob(canvas, "image/webp", 0.9);
     if (!blob || blob.type !== "image/webp") {

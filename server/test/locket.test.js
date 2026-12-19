@@ -34,7 +34,7 @@ describe("buildOverlays", () => {
     assert.deepEqual(overlays[0].data.background.colors, ["#FFB800", "#FF8A00"]);
   });
 
-  it("builds time, location, and music overlays with prefixes and ids", () => {
+  it("builds time, location, music, review, and weather overlays with prefixes and ids", () => {
     const time = buildOverlays({ overlay: { type: "time", text: "20:30" } });
     assert.equal(time[0].overlay_id, "caption:time");
     assert.equal(time[0].data.text, "🕒 20:30");
@@ -46,6 +46,14 @@ describe("buildOverlays", () => {
     const music = buildOverlays({ overlay: { type: "music", text: "Lofi Chill" } });
     assert.equal(music[0].overlay_id, "caption:music");
     assert.equal(music[0].data.text, "🎵 Lofi Chill");
+
+    const review = buildOverlays({ overlay: { type: "review", text: "5/5 ngon quá" } });
+    assert.equal(review[0].overlay_id, "caption:review");
+    assert.equal(review[0].data.text, "⭐ 5/5 ngon quá");
+
+    const weather = buildOverlays({ overlay: { type: "weather", text: "28°C Nắng nhẹ" } });
+    assert.equal(weather[0].overlay_id, "caption:weather");
+    assert.equal(weather[0].data.text, "🌤️ 28°C Nắng nhẹ");
   });
 });
 

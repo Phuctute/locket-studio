@@ -7,6 +7,8 @@ const OVERLAY_PREFIX = {
   time: "🕒 ",
   location: "📍 ",
   music: "🎵 ",
+  review: "⭐ ",
+  weather: "🌤️ ",
 };
 
 const normalizeHexColor = (value, fallback) => {
@@ -51,7 +53,11 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
         ? "caption:location"
         : type === "music"
           ? "caption:music"
-          : "caption:standard";
+          : type === "review"
+            ? "caption:review"
+            : type === "weather"
+              ? "caption:weather"
+              : "caption:standard";
 
   return [
     {
@@ -178,11 +184,24 @@ const createMomentPost = async (idToken, payload) => {
   return res.json().catch(() => ({ ok: true }));
 };
 
-export const directUploadMoment = async ({ file, caption = "", overlay = null, user }) => {
+export const directUploadMoment = async ({
+  file,
+  caption = "",
+  overlay = null,
+  recipients = [],
+  user,
+}) => {
   const userId = user.localId;
   const idToken = user.idToken;
   const isVideo = file.type?.startsWith("video/");
   const overlays = buildOverlays({ caption, overlay });
+  const normalizedRecipients = Array.isArray(recipients)
+    ? recipients.map((r) => String(r).trim()).filter(Boolean)
+    : [];
+  const recipientFields =
+    normalizedRecipients.length > 0
+      ? { sent_to_all: false, recipients: normalizedRecipients }
+      : { sent_to_all: true, recipients: [] };
   const ts = Date.now();
 
   if (isVideo) {
@@ -209,8 +228,7 @@ export const directUploadMoment = async ({ file, caption = "", overlay = null, u
       thumbnail_url: thumbnailUrl,
       video_url: videoUrl,
       md5: md5(videoUrl),
-      recipients: [],
-      sent_to_all: true,
+      ...recipientFields,
       caption: String(caption || ""),
       ...(overlays.length > 0 ? { overlays } : {}),
     });
@@ -239,7 +257,7 @@ export const directUploadMoment = async ({ file, caption = "", overlay = null, u
   const result = await createMomentPost(idToken, {
     thumbnail_url: thumbnailUrl,
     caption: String(caption || ""),
-    sent_to_all: true,
+    ...recipientFields,
     ...(overlays.length > 0 ? { overlays } : {}),
   });
 

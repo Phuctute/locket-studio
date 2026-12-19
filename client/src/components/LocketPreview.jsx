@@ -1,6 +1,16 @@
-import { useRef, useState } from "react";
-import { ImagePlus, Move, RotateCcw, X, ZoomIn } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Camera,
+  Image as ImageIcon,
+  ImagePlus,
+  Move,
+  RefreshCw,
+  RotateCcw,
+  X,
+  ZoomIn,
+} from "lucide-react";
 import { buildOverlayStyle } from "../constants/themes.js";
+import { PHOTO_FILTERS, getFilterCss } from "../utils/imageCrop.js";
 
 export default function LocketPreview({
   file,
@@ -11,6 +21,8 @@ export default function LocketPreview({
   customColors,
   zoom,
   offset,
+  filterId,
+  onFilterChange,
   onZoomChange,
   onOffsetChange,
   onSelectFile,
@@ -18,7 +30,66 @@ export default function LocketPreview({
 }) {
   const inputRef = useRef(null);
   const dragRef = useRef(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+
+  const [sourceMode, setSourceMode] = useState("gallery"); // "gallery" | "camera"
+  const [facingMode, setFacingMode] = useState("user"); // "user" | "environment"
+  const [cameraError, setCameraError] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sourceMode !== "camera") {
+      stopCamera();
+      return undefined;
+    }
+
+    let cancelled = false;
+    setCameraError("");
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Trình duyệt này không hỗ trợ mở camera trực tiếp.");
+      return undefined;
+    }
+
+    navigator.mediaDevices
+      .getUserMedia({
+        video: { facingMode, width: { ideal: 1080 }, height: { ideal: 1080 } },
+        audio: false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCameraError("Không thể mở camera. Vui lòng cấp quyền truy cập camera.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      stopCamera();
+    };
+  }, [sourceMode, facingMode, stopCamera]);
+
+  useEffect(() => () => stopCamera(), [stopCamera]);
 
   const displayText = caption.trim()
     ? theme.prefix && !caption.trim().startsWith(theme.prefix.trim())
@@ -30,11 +101,46 @@ export default function LocketPreview({
     e.preventDefault();
     setIsDraggingOver(false);
     const dropped = e.dataTransfer.files?.[0];
-    if (dropped) onSelectFile(dropped);
+    if (dropped) {
+      setSourceMode("gallery");
+      onSelectFile(dropped);
+    }
+  };
+
+  const handleCapture = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const side = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - side) / 2;
+    const sy = (video.videoHeight - side) / 2;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = side;
+    canvas.height = side;
+    const ctx = canvas.getContext("2d");
+
+    if (facingMode === "user") {
+      ctx.translate(side, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const captured = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
+        stopCamera();
+        setSourceMode("gallery");
+        onSelectFile(captured);
+      },
+      "image/jpeg",
+      0.92
+    );
   };
 
   const handlePointerDown = (e) => {
-    if (!previewUrl || isVideo) return;
+    if (!previewUrl || isVideo || sourceMode === "camera") return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       startX: e.clientX,
@@ -61,8 +167,35 @@ export default function LocketPreview({
     dragRef.current = null;
   };
 
+  const filterCss = getFilterCss(filterId);
+
   return (
     <div className="flex flex-col items-center gap-3">
+      {/* Gallery vs Camera Toggle */}
+      <div className="theme-elevated inline-flex items-center rounded-full p-1 text-xs font-semibold">
+        <button
+          type="button"
+          onClick={() => setSourceMode("gallery")}
+          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition ${
+            sourceMode === "gallery" ? "theme-accent-btn shadow-sm" : "theme-muted"
+          }`}
+        >
+          <ImageIcon className="h-3.5 w-3.5" />
+          Thư viện
+        </button>
+        <button
+          type="button"
+          onClick={() => setSourceMode("camera")}
+          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition ${
+            sourceMode === "camera" ? "theme-accent-btn shadow-sm" : "theme-muted"
+          }`}
+        >
+          <Camera className="h-3.5 w-3.5" />
+          Camera
+        </button>
+      </div>
+
+      {/* 1:1 Locket Frame */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -74,7 +207,8 @@ export default function LocketPreview({
           isDraggingOver
             ? "border-amber-400 bg-amber-500/10 ring-4 ring-amber-400/20"
             : "border-white/10 bg-[#121216]"
-        } shadow-[0_24px_80px_rgba(0,0,0,0.65)]`}
+        } shadow-[0_24px_80px_rgba(0,0,0,0.45)]`}
+        style={{ borderColor: isDraggingOver ? undefined : "var(--border-color)" }}
       >
         <input
           ref={inputRef}
@@ -83,20 +217,57 @@ export default function LocketPreview({
           className="hidden"
           onChange={(e) => {
             const chosen = e.target.files?.[0];
-            if (chosen) onSelectFile(chosen);
+            if (chosen) {
+              setSourceMode("gallery");
+              onSelectFile(chosen);
+            }
             e.target.value = "";
           }}
         />
 
-        {previewUrl ? (
+        {sourceMode === "camera" ? (
+          <div className="relative h-full w-full bg-black">
+            {cameraError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-zinc-300">
+                <Camera className="h-8 w-8 text-amber-400" />
+                <p>{cameraError}</p>
+              </div>
+            ) : (
+              <>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="h-full w-full object-cover"
+                  style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
+                />
+
+                <div className="absolute inset-x-0 bottom-5 flex items-center justify-center gap-5">
+                  <button
+                    type="button"
+                    onClick={() => setFacingMode((m) => (m === "user" ? "environment" : "user"))}
+                    aria-label="Đổi camera"
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md transition hover:bg-black/75"
+                  >
+                    <RefreshCw className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCapture}
+                    aria-label="Chụp ảnh"
+                    className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white/20 backdrop-blur-sm transition active:scale-95"
+                  >
+                    <span className="h-12 w-12 rounded-full bg-white" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : previewUrl ? (
           <>
             {isVideo ? (
-              <video
-                src={previewUrl}
-                controls
-                playsInline
-                className="h-full w-full object-cover"
-              />
+              <video src={previewUrl} controls playsInline className="h-full w-full object-cover" />
             ) : (
               <div
                 onPointerDown={handlePointerDown}
@@ -113,6 +284,7 @@ export default function LocketPreview({
                   style={{
                     transform: `translate(${offset.x}%, ${offset.y}%) scale(${zoom})`,
                     transformOrigin: "center",
+                    filter: filterCss,
                   }}
                 />
               </div>
@@ -162,32 +334,54 @@ export default function LocketPreview({
         )}
       </div>
 
-      {file && !isVideo && (
-        <div className="flex w-full max-w-[360px] items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2">
-          <ZoomIn className="h-4 w-4 shrink-0 text-amber-400" />
-          <input
-            type="range"
-            min="1"
-            max="2.5"
-            step="0.02"
-            value={zoom}
-            onChange={(e) => onZoomChange(Number(e.target.value))}
-            className="h-1.5 flex-1 cursor-pointer accent-amber-400"
-          />
-          <span className="w-9 text-right text-[11px] font-medium text-zinc-300">
-            {zoom.toFixed(1)}x
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              onZoomChange(1);
-              onOffsetChange({ x: 0, y: 0 });
-            }}
-            title="Đặt lại khung"
-            className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
+      {/* Zoom & Filter controls for images */}
+      {sourceMode === "gallery" && file && !isVideo && (
+        <div className="w-full max-w-[360px] space-y-2">
+          <div className="theme-elevated flex items-center gap-3 rounded-2xl px-3.5 py-2">
+            <ZoomIn className="h-4 w-4 shrink-0 text-amber-400" />
+            <input
+              type="range"
+              min="1"
+              max="2.5"
+              step="0.02"
+              value={zoom}
+              onChange={(e) => onZoomChange(Number(e.target.value))}
+              className="h-1.5 flex-1 cursor-pointer accent-amber-400"
+            />
+            <span className="theme-muted w-9 text-right text-[11px] font-medium">
+              {zoom.toFixed(1)}x
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onZoomChange(1);
+                onOffsetChange({ x: 0, y: 0 });
+                onFilterChange("none");
+              }}
+              title="Đặt lại khung & bộ lọc"
+              className="theme-muted rounded-lg p-1 transition hover:opacity-80"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {PHOTO_FILTERS.map((f) => {
+              const active = filterId === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onFilterChange(f.id)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                    active ? "theme-accent-btn shadow-sm" : "theme-elevated theme-muted hover:opacity-85"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

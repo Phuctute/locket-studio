@@ -74,6 +74,24 @@ export const OVERLAY_THEMES = [
     prefix: "🎵 ",
     previewBg: "rgba(24, 24, 27, 0.72)",
   },
+  {
+    id: "review",
+    label: "Đánh giá",
+    type: "review",
+    colors: [],
+    textColor: "#FFFFFF",
+    prefix: "⭐ ",
+    previewBg: "rgba(24, 24, 27, 0.72)",
+  },
+  {
+    id: "weather",
+    label: "Thời tiết",
+    type: "weather",
+    colors: [],
+    textColor: "#FFFFFF",
+    prefix: "🌤️ ",
+    previewBg: "rgba(24, 24, 27, 0.72)",
+  },
 ];
 
 export const getCurrentTimeLabel = () => {

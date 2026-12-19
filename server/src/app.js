@@ -29,6 +29,20 @@ const parseOverlay = (raw) => {
   }
 };
 
+const parseRecipients = (raw) => {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map((r) => String(r).trim()).filter(Boolean);
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((r) => String(r).trim()).filter(Boolean) : [];
+  } catch {
+    return String(raw)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+};
+
 export const createApp = () => {
   const app = express();
   const allowedOrigin = process.env.CORS_ORIGIN || "http://localhost:5173";
@@ -93,6 +107,7 @@ export const createApp = () => {
       }
 
       const overlay = parseOverlay(req.body?.overlay);
+      const recipients = parseRecipients(req.body?.recipients);
       const isImage = file.mimetype?.startsWith("image/");
       const isVideo = file.mimetype?.startsWith("video/");
 
@@ -102,8 +117,8 @@ export const createApp = () => {
       }
 
       const output = isImage
-        ? await locketService.postImage({ userId, idToken, file, caption, overlay })
-        : await locketService.postVideo({ userId, idToken, file, caption, overlay });
+        ? await locketService.postImage({ userId, idToken, file, caption, overlay, recipients })
+        : await locketService.postVideo({ userId, idToken, file, caption, overlay, recipients });
 
       return res.json({
         ok: true,

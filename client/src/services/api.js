@@ -60,9 +60,16 @@ export const refreshSession = async (refreshToken, { mode = "backend", apiKey = 
   return parseJsonSafe(res);
 };
 
-export const uploadMoment = async ({ file, caption, overlay, user, mode = "backend" }) => {
+export const uploadMoment = async ({
+  file,
+  caption,
+  overlay,
+  recipients = [],
+  user,
+  mode = "backend",
+}) => {
   if (mode === "standalone") {
-    return directUploadMoment({ file, caption, overlay, user });
+    return directUploadMoment({ file, caption, overlay, recipients, user });
   }
   const formData = new FormData();
   formData.append("media", file);
@@ -71,6 +78,9 @@ export const uploadMoment = async ({ file, caption, overlay, user, mode = "backe
   formData.append("caption", caption || "");
   if (overlay) {
     formData.append("overlay", JSON.stringify(overlay));
+  }
+  if (Array.isArray(recipients) && recipients.length > 0) {
+    formData.append("recipients", JSON.stringify(recipients));
   }
 
   const res = await fetch("/api/locket/upload", {
