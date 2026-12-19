@@ -1,15 +1,15 @@
-import crypto from "node:crypto";
 import fs from "node:fs/promises";
-import {
-  CREATE_POST_URL,
-  FIREBASE_IOS_APP_ID,
-  LOCKET_USER_AGENT,
-  UPLOADER_HEADERS,
-  buildLoginHeaders,
-  getLoginUrl,
-  getRefreshUrl,
-} from "./constants.js";
-import { extractThumbnail } from "./videoService.js";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const {
+  LocketClient,
+  SessionManager,
+  NoteType,
+  AuthenticationError,
+  LocketAPIError,
+  StorageUploadError,
+} = require("locket.js");
 
 const ensureApiKey = () => {
   const apiKey = process.env.LOCKET_FIREBASE_API_KEY?.trim();
@@ -20,6 +20,7 @@ const ensureApiKey = () => {
     err.status = 500;
     throw err;
   }
+  SessionManager.FIREBASE_API_KEY = apiKey;
   return apiKey;
 };
 
@@ -34,65 +35,99 @@ const normalizeHexColor = (value, fallback) => {
   return /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ? trimmed : fallback;
 };
 
-export const login = async (email, password) => {
-  const apiKey = ensureApiKey();
-  const response = await fetch(getLoginUrl(apiKey), {
-    method: "POST",
-    headers: buildLoginHeaders(),
-    body: JSON.stringify({
-      email,
-      password,
-      returnSecureToken: true,
-      clientType: "CLIENT_TYPE_IOS",
-    }),
+const mapErrorStatus = (err) => {
+  if (err?.status) return err;
+  if (err instanceof AuthenticationError) {
+    err.status = 401;
+  } else if (err instanceof LocketAPIError) {
+    err.status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 502;
+  } else if (err instanceof StorageUploadError) {
+    const match = String(err.message || "").match(/\((\d{3})\)/);
+    err.status = match ? Number(match[1]) : 502;
+  }
+  return err;
+};
+
+const createClient = ({ userId = null, idToken = null, refreshToken = null } = {}) => {
+  const envKey = process.env.LOCKET_FIREBASE_API_KEY?.trim();
+  if (envKey) SessionManager.FIREBASE_API_KEY = envKey;
+
+  const client = new LocketClient({
+    sessionPath: "",
+    autoEmulate: true,
+    appcheckToken: process.env.LOCKET_APP_CHECK_TOKEN?.trim() || null,
   });
 
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const msg = data?.error?.message || `Đăng nhập thất bại (${response.status})`;
-    const err = new Error(msg);
-    err.status = response.status >= 400 && response.status < 500 ? 401 : 502;
-    throw err;
+  if (userId) client.session.uid = userId;
+  if (idToken) {
+    client.session.idToken = idToken;
+    client.session.expiresAt = Date.now() + 55 * 60 * 1000;
   }
+  if (refreshToken) client.session.refreshToken = refreshToken;
 
+  // Stateless server: never write per-user history JSON files to disk
+  client.moments.recordPostedMoment = () => {};
+  return client;
+};
+
+const normalizeProfile = (raw, fallback = {}) => {
+  const first = String(raw?.first_name || "").trim();
+  const last = String(raw?.last_name || "").trim();
+  const fullName = [first, last].filter(Boolean).join(" ");
   return {
-    localId: data.localId,
-    email: data.email,
-    displayName: data.displayName || data.email?.split("@")[0] || "Locket User",
-    profilePicture: data.profilePicture || "",
-    idToken: data.idToken,
-    refreshToken: data.refreshToken,
-    expiresIn: Number(data.expiresIn) || 3600,
+    uid: raw?.uid || fallback.uid || "",
+    name: fullName || raw?.username || fallback.displayName || fallback.email?.split("@")[0] || "Bạn bè",
+    username: raw?.username || "",
+    avatar: raw?.profile_picture_url || fallback.profilePicture || "",
   };
 };
 
-export const refreshSession = async (refreshToken) => {
-  const apiKey = ensureApiKey();
-  const body = new URLSearchParams({
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-  });
-
-  const response = await fetch(getRefreshUrl(apiKey), {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const msg = data?.error?.message || `Làm mới phiên thất bại (${response.status})`;
-    const err = new Error(msg);
-    err.status = 401;
-    throw err;
+export const login = async (email, password) => {
+  ensureApiKey();
+  const client = createClient();
+  try {
+    const data = await client.login(email, password);
+    let profile = null;
+    try {
+      profile = await client.user.getProfile(data.localId);
+    } catch {
+      // Optional profile enrichment
+    }
+    const normalized = normalizeProfile(profile, {
+      uid: data.localId,
+      displayName: data.displayName,
+      email: data.email,
+      profilePicture: data.profilePicture,
+    });
+    return {
+      localId: data.localId,
+      email: data.email,
+      displayName: normalized.name,
+      username: normalized.username,
+      profilePicture: normalized.avatar,
+      idToken: data.idToken,
+      refreshToken: data.refreshToken,
+      expiresIn: Number(data.expiresIn) || 3600,
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
   }
+};
 
-  return {
-    idToken: data.id_token,
-    refreshToken: data.refresh_token,
-    userId: data.user_id,
-    expiresIn: Number(data.expires_in) || 3600,
-  };
+export const refreshSession = async (refreshToken) => {
+  ensureApiKey();
+  const client = createClient({ refreshToken });
+  try {
+    await client.session.refresh();
+    return {
+      idToken: client.session.idToken,
+      refreshToken: client.session.refreshToken,
+      userId: client.session.uid,
+      expiresIn: Math.max(60, Math.round((client.session.expiresAt - Date.now()) / 1000)),
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
 };
 
 const OVERLAY_PREFIX = {
@@ -102,6 +137,16 @@ const OVERLAY_PREFIX = {
   review: "⭐ ",
   weather: "🌤️ ",
   streak: "🔥 ",
+};
+
+const NOTE_TYPE_MAP = {
+  standard: NoteType.STANDARD,
+  time: NoteType.TIME,
+  location: NoteType.LOCATION,
+  music: NoteType.MUSIC,
+  review: NoteType.REVIEW,
+  weather: NoteType.WEATHER,
+  streak: NoteType.STREAK,
 };
 
 export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
@@ -131,20 +176,7 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
       ? { material_blur: "ultra_thin", colors: bgColors }
       : { material_blur: "ultra_thin", colors: [] };
 
-  const overlayId =
-    type === "time"
-      ? "caption:time"
-      : type === "location"
-        ? "caption:location"
-        : type === "music"
-          ? "caption:music"
-          : type === "review"
-            ? "caption:review"
-            : type === "weather"
-              ? "caption:weather"
-              : type === "streak"
-                ? "caption:streak"
-                : "caption:standard";
+  const overlayId = NOTE_TYPE_MAP[type] ? `caption:${type}` : "caption:standard";
 
   return [
     {
@@ -165,179 +197,38 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
   ];
 };
 
-const uploadResumableToFirebase = async ({
-  bucket,
-  objectPath,
-  contentType,
-  userId,
-  idToken,
-  buffer,
-}) => {
-  const encodedPath = encodeURIComponent(objectPath);
-  const startUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodedPath}?uploadType=resumable&name=${encodedPath}`;
+const mapOverlayOptions = ({ caption = "", overlay = null } = {}) => {
+  const text = String(overlay?.text ?? caption ?? "").trim();
+  if (!text) return { caption: "", noteType: NoteType.STANDARD };
 
-  const appCheckToken = process.env.LOCKET_APP_CHECK_TOKEN?.trim();
-  const initHeaders = {
-    "content-type": "application/json; charset=UTF-8",
-    authorization: `Firebase ${idToken}`,
-    "x-goog-upload-protocol": "resumable",
-    "x-goog-upload-command": "start",
-    "x-goog-upload-content-length": String(buffer.length),
-    "x-goog-upload-content-type": contentType,
-    "x-firebase-storage-version": "ios/12.12.1",
-    "x-firebase-gmpid": FIREBASE_IOS_APP_ID,
-    "user-agent": `${LOCKET_USER_AGENT} (GTMSUF/1)`,
-    ...(appCheckToken ? { "x-firebase-appcheck": appCheckToken } : {}),
+  const type = overlay?.type || "standard";
+  const noteType = NOTE_TYPE_MAP[type] || NoteType.STANDARD;
+  const isColored = type === "color" || type === "gradient" || type === "streak";
+  const colors = isColored && Array.isArray(overlay?.colors)
+    ? overlay.colors
+        .slice(0, 3)
+        .map((c) => normalizeHexColor(c, null))
+        .filter(Boolean)
+    : null;
+  const textColor = isColored ? normalizeHexColor(overlay?.textColor, "#FFFFFFE6") : null;
+  const icon = OVERLAY_PREFIX[type]?.trim() || null;
+
+  return {
+    caption: text,
+    noteType,
+    icon,
+    colors: colors && colors.length > 0 ? colors : null,
+    textColor,
   };
-
-  const initRes = await fetch(startUrl, {
-    method: "POST",
-    headers: initHeaders,
-    body: JSON.stringify({
-      bucket: "",
-      contentType,
-      name: objectPath,
-      metadata: {
-        visibility: "private",
-        creator: userId,
-      },
-      cacheControl: "public, max-age=604800",
-    }),
-  });
-
-  if (!initRes.ok) {
-    const errText = await initRes.text().catch(() => "");
-    console.error("[Firebase Upload Init Error]", bucket, initRes.status, errText);
-    const err = new Error(
-      `Failed to start Firebase upload (${initRes.status}): ${errText || initRes.statusText}`
-    );
-    err.status = initRes.status;
-    throw err;
-  }
-
-  const uploadUrl = initRes.headers.get("X-Goog-Upload-URL");
-  if (!uploadUrl) {
-    throw new Error("Missing X-Goog-Upload-URL from Firebase Storage");
-  }
-
-  const putRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: {
-      ...UPLOADER_HEADERS,
-      "x-goog-upload-content-length": String(buffer.length),
-    },
-    body: buffer,
-  });
-
-  const putText = await putRes.text().catch(() => "");
-  if (!putRes.ok) {
-    console.error("[Firebase Upload PUT Error]", bucket, putRes.status, putText);
-    const err = new Error(
-      `Failed to upload media bytes (${putRes.status}): ${putText || putRes.statusText}`
-    );
-    err.status = putRes.status;
-    throw err;
-  }
-
-  const metaUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodedPath}`;
-  let downloadToken = "";
-  try {
-    const putJson = JSON.parse(putText);
-    if (typeof putJson?.downloadTokens === "string" && putJson.downloadTokens.length > 0) {
-      downloadToken = putJson.downloadTokens.split(",")[0].trim();
-    }
-  } catch {
-    // Fallback to metadata GET below
-  }
-
-  if (!downloadToken) {
-    const metaRes = await fetch(metaUrl, {
-      method: "GET",
-      headers: {
-        "content-type": "application/json; charset=UTF-8",
-        authorization: `Firebase ${idToken}`,
-      },
-    });
-
-    if (!metaRes.ok) {
-      throw new Error(`Failed to retrieve download token: ${metaRes.status}`);
-    }
-
-    const meta = await metaRes.json();
-    if (!meta?.downloadTokens) {
-      throw new Error("Missing downloadTokens from Firebase Storage metadata");
-    }
-    downloadToken = String(meta.downloadTokens).split(",")[0].trim();
-  }
-
-  return `${metaUrl}?alt=media&token=${encodeURIComponent(downloadToken)}`;
 };
 
-export const uploadImageToFirebaseStorage = async (
-  userId,
-  idToken,
-  imageBuffer,
-  contentType = "image/webp"
-) => {
-  const ext = contentType.includes("jpeg") ? "jpg" : contentType.includes("png") ? "png" : "webp";
-  const fileName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.${ext}`;
-  const objectPath = `users/${userId}/moments/thumbnails/${fileName}`;
-  return uploadResumableToFirebase({
-    bucket: "locket-img",
-    objectPath,
-    contentType,
-    userId,
-    idToken,
-    buffer: imageBuffer,
-  });
-};
-
-export const uploadVideoToFirebaseStorage = async (userId, idToken, videoBuffer) => {
-  const fileName = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}.mp4`;
-  const objectPath = `users/${userId}/moments/videos/${fileName}`;
-  return uploadResumableToFirebase({
-    bucket: "locket-video",
-    objectPath,
-    contentType: "video/mp4",
-    userId,
-    idToken,
-    buffer: videoBuffer,
-  });
-};
-
-const createMomentPost = async (idToken, payload) => {
-  const response = await fetch(CREATE_POST_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      accept: "*/*",
-      authorization: `Bearer ${idToken}`,
-      "user-agent": LOCKET_USER_AGENT,
-      "x-ios-bundle-identifier": "com.locket.Locket",
-    },
-    body: JSON.stringify({ data: payload }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    console.error("[postMomentV2 Error]", response.status, errText);
-    const err = new Error(
-      `Failed to create Locket moment (${response.status}): ${errText || response.statusText}`
-    );
-    err.status = response.status;
-    throw err;
-  }
-
-  return response.json().catch(() => ({ ok: true }));
-};
-
-const buildRecipientFields = (recipients) => {
+const normalizeRecipientArgs = (recipients, isPrivate = false) => {
+  if (isPrivate) return { isPrivate: true, recipients: null };
   const list = Array.isArray(recipients)
     ? recipients.map((r) => String(r).trim()).filter(Boolean)
     : [];
-  return list.length > 0
-    ? { sent_to_all: false, recipients: list }
-    : { sent_to_all: true, recipients: [] };
+  // Pass null (not []) so locket.js computes sent_to_all: true
+  return { isPrivate: false, recipients: list.length > 0 ? list : null };
 };
 
 export const postImage = async ({
@@ -347,22 +238,31 @@ export const postImage = async ({
   caption = "",
   overlay = null,
   recipients = [],
+  isPrivate = false,
 }) => {
+  const client = createClient({ userId, idToken });
   try {
     const buffer = await fs.readFile(file.path);
-    const contentType = file.mimetype?.startsWith("image/") ? file.mimetype : "image/webp";
-    const thumbnailUrl = await uploadImageToFirebaseStorage(userId, idToken, buffer, contentType);
-    const overlays = buildOverlays({ caption, overlay });
-
-    const data = {
-      thumbnail_url: thumbnailUrl,
-      caption: String(caption || ""),
-      ...buildRecipientFields(recipients),
-      ...(overlays.length > 0 ? { overlays } : {}),
+    const ov = mapOverlayOptions({ caption, overlay });
+    const target = normalizeRecipientArgs(recipients, isPrivate);
+    const result = await client.moments.post({
+      image: buffer,
+      caption: ov.caption,
+      noteType: ov.noteType,
+      icon: ov.icon,
+      colors: ov.colors,
+      textColor: ov.textColor,
+      isPrivate: target.isPrivate,
+      recipients: target.recipients,
+    });
+    return {
+      mediaType: "image",
+      momentId: result?.canonical_uid || result?.id || null,
+      thumbnailUrl: result?.thumbnail_url || "",
+      result,
     };
-
-    const result = await createMomentPost(idToken, data);
-    return { mediaType: "image", thumbnailUrl, result };
+  } catch (err) {
+    throw mapErrorStatus(err);
   } finally {
     await safeUnlink(file?.path);
   }
@@ -375,32 +275,97 @@ export const postVideo = async ({
   caption = "",
   overlay = null,
   recipients = [],
+  isPrivate = false,
 }) => {
+  const client = createClient({ userId, idToken });
   try {
-    const videoBuffer = await fs.readFile(file.path);
-    const thumbBuffer = await extractThumbnail(file.path);
-    const thumbnailUrl = await uploadImageToFirebaseStorage(
-      userId,
-      idToken,
-      thumbBuffer,
-      "image/jpeg"
-    );
-    const videoUrl = await uploadVideoToFirebaseStorage(userId, idToken, videoBuffer);
-    const md5 = crypto.createHash("md5").update(videoUrl).digest("hex");
-    const overlays = buildOverlays({ caption, overlay });
-
-    const data = {
-      thumbnail_url: thumbnailUrl,
-      video_url: videoUrl,
-      md5,
-      ...buildRecipientFields(recipients),
-      caption: String(caption || ""),
-      ...(overlays.length > 0 ? { overlays } : {}),
+    const ov = mapOverlayOptions({ caption, overlay });
+    const target = normalizeRecipientArgs(recipients, isPrivate);
+    const result = await client.moments.post({
+      video: file.path,
+      caption: ov.caption,
+      noteType: ov.noteType,
+      icon: ov.icon,
+      colors: ov.colors,
+      textColor: ov.textColor,
+      isPrivate: target.isPrivate,
+      recipients: target.recipients,
+      autoCompress: true,
+    });
+    return {
+      mediaType: "video",
+      momentId: result?.canonical_uid || result?.id || null,
+      thumbnailUrl: result?.thumbnail_url || "",
+      videoUrl: result?.video_url || "",
+      result,
     };
-
-    const result = await createMomentPost(idToken, data);
-    return { mediaType: "video", thumbnailUrl, videoUrl, result };
+  } catch (err) {
+    throw mapErrorStatus(err);
   } finally {
     await safeUnlink(file?.path);
+  }
+};
+
+export const getFriends = async ({ userId, idToken }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const list = await client.friends.getAllFriends();
+    return (Array.isArray(list) ? list : [])
+      .filter((f) => f && f.uid)
+      .map((f) => normalizeProfile(f));
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const getMoments = async ({
+  userId,
+  idToken,
+  limit = 24,
+  pageToken = null,
+  filteredByUserId = null,
+}) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const { moments, nextPageToken } = await client.moments.getMoments({
+      limit: Math.max(1, Math.min(Number(limit) || 24, 60)),
+      pageToken: pageToken || null,
+      filteredByUserId: filteredByUserId || null,
+    });
+    return {
+      moments: (moments || []).map((m) => ({
+        id: m.moment_uid,
+        userId: m.user_uid || userId,
+        mediaType: m.video_url ? "video" : "image",
+        thumb: m.thumbnail_url || m.image_url || "",
+        imageUrl: m.image_url || m.thumbnail_url || "",
+        videoUrl: m.video_url || "",
+        caption: m.caption || m.overlays?.[0]?.data?.text || "",
+        date: m.date || "",
+        createdAt: m.date
+          ? new Date(m.date).toLocaleString("vi-VN", {
+              hour: "2-digit",
+              minute: "2-digit",
+              day: "2-digit",
+              month: "2-digit",
+            })
+          : "",
+        mode: "live",
+        source: "locket",
+      })),
+      nextPageToken: nextPageToken || null,
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const deleteMoment = async ({ userId, idToken, momentUid }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    await client.moments.delete(momentUid);
+    return { ok: true };
+  } catch (err) {
+    throw mapErrorStatus(err);
   }
 };

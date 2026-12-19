@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   ChevronDown,
   Heart,
+  Loader2,
   Menu,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   User,
@@ -18,7 +20,14 @@ import LoginModal from "./components/LoginModal.jsx";
 import MenuDrawer from "./components/MenuDrawer.jsx";
 import OverlayPicker from "./components/OverlayPicker.jsx";
 import { OVERLAY_THEMES, getCurrentTimeLabel } from "./constants/themes.js";
-import { detectRuntime, uploadMoment } from "./services/api.js";
+import {
+  deleteMoment,
+  detectRuntime,
+  fetchFriends,
+  fetchMoments,
+  refreshSession,
+  uploadMoment,
+} from "./services/api.js";
 import { createSmallThumbDataUrl, cropImageToSquareWebp } from "./utils/imageCrop.js";
 
 const USER_STORAGE_KEY = "locket_studio_user";
@@ -72,7 +81,12 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [liveMoments, setLiveMoments] = useState([]);
+  const [momentsLoading, setMomentsLoading] = useState(false);
+  const [momentsPageToken, setMomentsPageToken] = useState(null);
   const [selectedMoment, setSelectedMoment] = useState(null);
+  const isLiveBackend = Boolean(user && !user.isDemo && runtimeMode === "backend");
 
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -134,6 +148,9 @@ export default function App() {
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
     } else {
       localStorage.removeItem(USER_STORAGE_KEY);
+      setLiveMoments([]);
+      setMomentsPageToken(null);
+      setSelectedFriendUids([]);
     }
   };
 
@@ -165,9 +182,105 @@ export default function App() {
     showToast("success", key ? "Đã lưu Firebase API Key!" : "Đã xoá API Key.");
   };
 
+  const withAuthRetry = async (fn, currentUser = user) => {
+    try {
+      return await fn(currentUser);
+    } catch (err) {
+      if (err?.status === 401 && currentUser?.refreshToken) {
+        const refreshed = await refreshSession(currentUser.refreshToken, {
+          mode: runtimeMode,
+          apiKey: savedApiKey,
+        });
+        const nextUser = {
+          ...currentUser,
+          idToken: refreshed.idToken,
+          refreshToken: refreshed.refreshToken || currentUser.refreshToken,
+        };
+        saveUser(nextUser);
+        return await fn(nextUser);
+      }
+      throw err;
+    }
+  };
+
+  const loadFriends = async (targetUser = user) => {
+    if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
+    setFriendsLoading(true);
+    try {
+      const list = await withAuthRetry((u) => fetchFriends(u, { mode: runtimeMode }), targetUser);
+      if (list.length > 0) {
+        const byUid = new Map(savedFriends.map((f) => [f.uid, f]));
+        list.forEach((f) => byUid.set(f.uid, f));
+        saveFriends(Array.from(byUid.values()));
+      }
+    } catch {
+      // Keep cached friends on transient error
+    } finally {
+      setFriendsLoading(false);
+    }
+  };
+
+  const loadMoments = async ({ append = false, targetUser = user } = {}) => {
+    if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
+    setMomentsLoading(true);
+    try {
+      const data = await withAuthRetry(
+        (u) =>
+          fetchMoments(
+            u,
+            { limit: 24, pageToken: append ? momentsPageToken : null },
+            { mode: runtimeMode }
+          ),
+        targetUser
+      );
+      setLiveMoments((prev) => {
+        if (!append) return data.moments || [];
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...(data.moments || []).filter((m) => !seen.has(m.id))];
+      });
+      setMomentsPageToken(data.nextPageToken || null);
+    } catch (err) {
+      showToast("error", err.message || "Không thể tải lịch sử Locket.");
+    } finally {
+      setMomentsLoading(false);
+    }
+  };
+
+  const handleOpenRecipients = () => {
+    setRecipientsOpen(true);
+    if (isLiveBackend && savedFriends.length === 0) {
+      loadFriends();
+    }
+  };
+
+  const handleOpenHistory = () => {
+    setHistoryOpen(true);
+    if (isLiveBackend) {
+      loadMoments({ append: false });
+    }
+  };
+
+  const handleDeleteMoment = async (moment) => {
+    if (moment.source === "locket" && isLiveBackend) {
+      try {
+        await withAuthRetry((u) => deleteMoment(u, moment.id, { mode: runtimeMode }));
+        setLiveMoments((prev) => prev.filter((m) => m.id !== moment.id));
+        setSelectedMoment(null);
+        showToast("success", "Đã xoá khoảnh khắc trên Locket!");
+      } catch (err) {
+        showToast("error", err.message || "Không thể xoá khoảnh khắc.");
+      }
+      return;
+    }
+    persistHistory(history.filter((h) => h.id !== moment.id));
+    setSelectedMoment(null);
+  };
+
   const handleClearCache = () => {
     persistHistory([]);
     saveFriends([]);
+    setLiveMoments([]);
+    setMomentsPageToken(null);
     setSelectedFriendUids([]);
     setRecipientMode("all");
     saveUser(null);
@@ -188,8 +301,8 @@ export default function App() {
       showToast("error", "Chỉ hỗ trợ file ảnh hoặc video.");
       return;
     }
-    if (selected.size > 10 * 1024 * 1024) {
-      showToast("error", "Dung lượng tối đa là 10MB.");
+    if (selected.size > 15 * 1024 * 1024) {
+      showToast("error", "Dung lượng tối đa là 15MB (video sẽ tự nén về dưới 6MB).");
       return;
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -279,12 +392,8 @@ export default function App() {
       return;
     }
 
-    const recipients =
-      recipientMode === "private"
-        ? [user.localId || "demo-user"]
-        : recipientMode === "selected"
-          ? selectedFriendUids
-          : [];
+    const isPrivate = recipientMode === "private";
+    const recipients = recipientMode === "selected" ? selectedFriendUids : [];
 
     setSending(true);
     try {
@@ -318,15 +427,29 @@ export default function App() {
         persistHistory([entry, ...history].slice(0, 24));
         showToast("success", "Đã mô phỏng gửi (chế độ Demo)!");
       } else {
-        const res = await uploadMoment({
-          file: uploadFile,
-          caption: caption.trim(),
-          overlay,
-          recipients,
-          user,
-          mode: runtimeMode,
-        });
-        persistHistory([entry, ...history].slice(0, 24));
+        const res = await withAuthRetry((u) =>
+          uploadMoment({
+            file: uploadFile,
+            caption: caption.trim(),
+            overlay,
+            recipients,
+            isPrivate,
+            user: u,
+            mode: runtimeMode,
+          })
+        );
+        const createdEntry = {
+          ...entry,
+          id: res.momentId || entry.id,
+          thumb: res.thumbnailUrl || entry.thumb,
+          imageUrl: res.thumbnailUrl || "",
+          videoUrl: res.videoUrl || "",
+          source: res.momentId ? "locket" : "local",
+        };
+        persistHistory([createdEntry, ...history].slice(0, 24));
+        if (runtimeMode === "backend") {
+          setLiveMoments((prev) => [createdEntry, ...prev]);
+        }
         showToast("success", res.message || "Đăng thành công lên Locket!");
       }
 
@@ -352,6 +475,12 @@ export default function App() {
           {user ? (
             user.isDemo ? (
               <Sparkles className="h-4 w-4 text-amber-500" />
+            ) : user.profilePicture ? (
+              <img
+                src={user.profilePicture}
+                alt={user.displayName || "Avatar"}
+                className="h-full w-full object-cover"
+              />
             ) : (
               <span className="font-display text-sm font-bold">
                 {(user.displayName || user.email || "L")[0].toUpperCase()}
@@ -364,7 +493,7 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setRecipientsOpen(true)}
+          onClick={handleOpenRecipients}
           className="theme-pill flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition hover:opacity-85"
         >
           <Users className="h-4 w-4" />
@@ -425,10 +554,15 @@ export default function App() {
           /* Bottom "Lịch sử ⌄" trigger — matches locket.top/locket */
           <button
             type="button"
-            onClick={() => setHistoryOpen(true)}
+            onClick={handleOpenHistory}
             className="mt-5 flex flex-col items-center gap-0.5 text-sm font-semibold transition hover:opacity-70"
           >
-            <span>Lịch sử{history.length > 0 ? ` (${history.length})` : ""}</span>
+            <span>
+              Lịch sử
+              {(isLiveBackend ? liveMoments.length : history.length) > 0
+                ? ` (${isLiveBackend ? liveMoments.length : history.length})`
+                : ""}
+            </span>
             <ChevronDown className="h-5 w-5" />
           </button>
         )}
@@ -476,19 +610,48 @@ export default function App() {
 
             {recipientMode === "selected" && (
               <div className="space-y-3 border-t pt-3" style={{ borderColor: "var(--border-color)" }}>
+                {isLiveBackend && (
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="theme-muted">
+                      {friendsLoading
+                        ? "Đang tải bạn bè từ Locket..."
+                        : `Bạn bè (${savedFriends.length})`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => loadFriends()}
+                      disabled={friendsLoading}
+                      className="inline-flex items-center gap-1 font-semibold hover:opacity-75 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${friendsLoading ? "animate-spin" : ""}`} />
+                      Đồng bộ
+                    </button>
+                  </div>
+                )}
                 {savedFriends.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
                     {savedFriends.map((f) => {
                       const active = selectedFriendUids.includes(f.uid);
                       return (
                         <span
                           key={f.uid}
-                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium ${
                             active ? "theme-accent-btn" : "theme-pill"
                           }`}
                         >
-                          <button type="button" onClick={() => handleToggleFriend(f.uid)}>
-                            {f.name}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFriend(f.uid)}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            {f.avatar ? (
+                              <img
+                                src={f.avatar}
+                                alt=""
+                                className="h-4 w-4 rounded-full object-cover"
+                              />
+                            ) : null}
+                            <span>{f.name}</span>
                           </button>
                           <button
                             type="button"
@@ -502,7 +665,11 @@ export default function App() {
                     })}
                   </div>
                 ) : (
-                  <p className="theme-muted text-xs">Chưa có bạn nào. Thêm tên & UID bên dưới:</p>
+                  <p className="theme-muted text-xs">
+                    {friendsLoading
+                      ? "Đang tải danh sách bạn bè..."
+                      : "Chưa có bạn nào. Nhấn Đồng bộ hoặc thêm UID bên dưới:"}
+                  </p>
                 )}
 
                 <form onSubmit={handleAddFriendSubmit} className="flex gap-2">
@@ -542,16 +709,30 @@ export default function App() {
         >
           <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-4">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold">Lịch sử</h2>
+              <h2 className="font-display text-xl font-bold">
+                {isLiveBackend ? "Lịch sử Locket" : "Lịch sử"}
+              </h2>
               <div className="flex items-center gap-2">
-                {history.length > 0 && (
+                {isLiveBackend ? (
                   <button
                     type="button"
-                    onClick={() => persistHistory([])}
-                    className="rounded-full bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/25"
+                    onClick={() => loadMoments({ append: false })}
+                    disabled={momentsLoading}
+                    className="theme-pill inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition hover:opacity-80 disabled:opacity-50"
                   >
-                    Xoá cache
+                    <RefreshCw className={`h-3.5 w-3.5 ${momentsLoading ? "animate-spin" : ""}`} />
+                    Làm mới
                   </button>
+                ) : (
+                  history.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => persistHistory([])}
+                      className="rounded-full bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/25"
+                    >
+                      Xoá cache
+                    </button>
+                  )
                 )}
                 <button
                   type="button"
@@ -563,35 +744,66 @@ export default function App() {
               </div>
             </div>
 
-            {history.length === 0 ? (
-              <div className="theme-muted flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm">
-                <p>Chưa có ảnh hoặc video nào được đăng.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2">
-                {history.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setSelectedMoment(item)}
-                    className="theme-pill relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
-                  >
-                    {item.thumb ? (
-                      <img src={item.thumb} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center">
-                        <Video className="h-6 w-6 opacity-60" />
-                      </div>
-                    )}
-                    <span
-                      className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${
-                        item.mode === "demo" ? "bg-amber-400" : "bg-emerald-400"
-                      }`}
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
+            {(() => {
+              const items = isLiveBackend ? liveMoments : history;
+              if (momentsLoading && items.length === 0) {
+                return (
+                  <div className="theme-muted flex flex-1 flex-col items-center justify-center gap-2 text-sm">
+                    <Loader2 className="h-6 w-6 animate-spin" />
+                    <p>Đang tải khoảnh khắc từ Locket...</p>
+                  </div>
+                );
+              }
+              if (items.length === 0) {
+                return (
+                  <div className="theme-muted flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm">
+                    <p>Chưa có ảnh hoặc video nào được đăng.</p>
+                  </div>
+                );
+              }
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    {items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedMoment(item)}
+                        className="theme-pill relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
+                      >
+                        {item.thumb ? (
+                          <img src={item.thumb} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Video className="h-6 w-6 opacity-60" />
+                          </div>
+                        )}
+                        {item.mediaType === "video" && (
+                          <span className="absolute left-1.5 top-1.5 rounded-full bg-black/55 p-1 text-white">
+                            <Video className="h-3 w-3" />
+                          </span>
+                        )}
+                        <span
+                          className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${
+                            item.mode === "demo" ? "bg-amber-400" : "bg-emerald-400"
+                          }`}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                  {isLiveBackend && momentsPageToken && (
+                    <button
+                      type="button"
+                      onClick={() => loadMoments({ append: true })}
+                      disabled={momentsLoading}
+                      className="theme-pill mx-auto mt-4 rounded-full px-5 py-2 text-xs font-semibold transition hover:opacity-85 disabled:opacity-50"
+                    >
+                      {momentsLoading ? "Đang tải..." : "Tải thêm"}
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -616,8 +828,21 @@ export default function App() {
             </button>
 
             <div className="relative aspect-square w-full overflow-hidden rounded-[28px] bg-black/20">
-              {selectedMoment.thumb ? (
-                <img src={selectedMoment.thumb} alt="" className="h-full w-full object-cover" />
+              {selectedMoment.videoUrl ? (
+                <video
+                  src={selectedMoment.videoUrl}
+                  poster={selectedMoment.thumb}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="h-full w-full object-cover"
+                />
+              ) : selectedMoment.imageUrl || selectedMoment.thumb ? (
+                <img
+                  src={selectedMoment.imageUrl || selectedMoment.thumb}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
               ) : (
                 <div className="flex h-full w-full items-center justify-center">
                   <Video className="h-12 w-12 opacity-60" />
@@ -644,11 +869,9 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  persistHistory(history.filter((h) => h.id !== selectedMoment.id));
-                  setSelectedMoment(null);
-                }}
+                onClick={() => handleDeleteMoment(selectedMoment)}
                 aria-label="Xoá khoảnh khắc"
+                title={selectedMoment.source === "locket" ? "Xoá trên Locket" : "Xoá khỏi lịch sử"}
                 className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
               >
                 <Trash2 className="h-4 w-4" />
@@ -686,6 +909,9 @@ export default function App() {
         onSuccess={(u) => {
           saveUser(u);
           showToast("success", "Đăng nhập Locket thành công!");
+          if (runtimeMode === "backend") {
+            loadFriends(u);
+          }
         }}
         onDemo={() => {
           saveUser({

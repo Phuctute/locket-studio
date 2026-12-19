@@ -86,11 +86,12 @@ describe("API routes", () => {
     await new Promise((resolve) => server.close(resolve));
   });
 
-  it("GET /api/health returns ok and apiKeyConfigured status", async () => {
+  it("GET /api/health returns ok, sdk, and apiKeyConfigured status", async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     const json = await res.json();
     assert.equal(json.ok, true);
+    assert.equal(json.sdk, "locket.js");
     assert.equal(json.apiKeyConfigured, false);
   });
 
@@ -135,5 +136,16 @@ describe("API routes", () => {
     form.append("media", new Blob(["fake-img"], { type: "image/webp" }), "test.webp");
     const res = await fetch(`${baseUrl}/api/locket/upload`, { method: "POST", body: form });
     assert.equal(res.status, 400);
+  });
+
+  it("locket.js read/delete routes reject missing auth headers with 401", async () => {
+    const r1 = await fetch(`${baseUrl}/api/locket/friends`);
+    assert.equal(r1.status, 401);
+
+    const r2 = await fetch(`${baseUrl}/api/locket/moments`);
+    assert.equal(r2.status, 401);
+
+    const r3 = await fetch(`${baseUrl}/api/locket/moments/abc123`, { method: "DELETE" });
+    assert.equal(r3.status, 401);
   });
 });

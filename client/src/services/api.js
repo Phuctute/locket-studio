@@ -3,10 +3,17 @@ import { directLogin, directRefresh, directUploadMoment } from "./locketClient.j
 const parseJsonSafe = async (res) => {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.message || `Yêu cầu thất bại (${res.status})`);
+    const err = new Error(data?.message || `Yêu cầu thất bại (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 };
+
+const authHeaders = (user) => ({
+  Authorization: `Bearer ${user.idToken}`,
+  "x-locket-uid": user.localId,
+});
 
 export const detectRuntime = async () => {
   const controller = new AbortController();
@@ -60,26 +67,71 @@ export const refreshSession = async (refreshToken, { mode = "backend", apiKey = 
   return parseJsonSafe(res);
 };
 
+export const fetchFriends = async (user, { mode = "backend" } = {}) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) return [];
+  const res = await fetch("/api/locket/friends", { headers: authHeaders(user) });
+  const data = await parseJsonSafe(res);
+  return Array.isArray(data.friends) ? data.friends : [];
+};
+
+export const fetchMoments = async (
+  user,
+  { limit = 24, pageToken = null, filteredByUserId = null } = {},
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    return { moments: [], nextPageToken: null };
+  }
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (pageToken) params.set("pageToken", pageToken);
+  if (filteredByUserId) params.set("userId", filteredByUserId);
+  const res = await fetch(`/api/locket/moments?${params.toString()}`, {
+    headers: authHeaders(user),
+  });
+  return parseJsonSafe(res);
+};
+
+export const deleteMoment = async (user, momentUid, { mode = "backend" } = {}) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    return { ok: true };
+  }
+  const res = await fetch(`/api/locket/moments/${encodeURIComponent(momentUid)}`, {
+    method: "DELETE",
+    headers: authHeaders(user),
+  });
+  return parseJsonSafe(res);
+};
+
 export const uploadMoment = async ({
   file,
   caption,
   overlay,
   recipients = [],
+  isPrivate = false,
   user,
   mode = "backend",
 }) => {
   if (mode === "standalone") {
-    return directUploadMoment({ file, caption, overlay, recipients, user });
+    return directUploadMoment({
+      file,
+      caption,
+      overlay,
+      recipients: isPrivate ? [user.localId] : recipients,
+      user,
+    });
   }
   const formData = new FormData();
   formData.append("media", file);
   formData.append("userId", user.localId);
   formData.append("idToken", user.idToken);
   formData.append("caption", caption || "");
+  if (isPrivate) {
+    formData.append("isPrivate", "true");
+  }
   if (overlay) {
     formData.append("overlay", JSON.stringify(overlay));
   }
-  if (Array.isArray(recipients) && recipients.length > 0) {
+  if (!isPrivate && Array.isArray(recipients) && recipients.length > 0) {
     formData.append("recipients", JSON.stringify(recipients));
   }
 

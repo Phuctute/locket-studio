@@ -9,7 +9,7 @@ import multer from "multer";
 import * as locketService from "./locketService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
 
 const upload = multer({
   dest: os.tmpdir(),
@@ -43,6 +43,13 @@ const parseRecipients = (raw) => {
   }
 };
 
+const getAuthFromReq = (req) => {
+  const authHeader = String(req.headers.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const userId = String(req.headers["x-locket-uid"] || "").trim();
+  return { userId, idToken };
+};
+
 export const createApp = () => {
   const app = express();
   const allowedOrigin = process.env.CORS_ORIGIN || "http://localhost:5173,https://locket.vql.vn";
@@ -50,7 +57,8 @@ export const createApp = () => {
   app.use(
     cors({
       origin: allowedOrigin.split(",").map((s) => s.trim()),
-      methods: ["GET", "POST"],
+      methods: ["GET", "POST", "DELETE"],
+      allowedHeaders: ["Content-Type", "Authorization", "x-locket-uid"],
       credentials: true,
     })
   );
@@ -60,6 +68,7 @@ export const createApp = () => {
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
+      sdk: "locket.js",
       apiKeyConfigured: Boolean(process.env.LOCKET_FIREBASE_API_KEY?.trim()),
     });
   });
@@ -91,12 +100,62 @@ export const createApp = () => {
     }
   });
 
+  app.get("/api/locket/friends", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để tải danh sách bạn bè." });
+      }
+      const friends = await locketService.getFriends({ userId, idToken });
+      return res.json({ friends });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/locket/moments", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem lịch sử Locket." });
+      }
+      const data = await locketService.getMoments({
+        userId,
+        idToken,
+        limit: Number(req.query?.limit) || 24,
+        pageToken: req.query?.pageToken ? String(req.query.pageToken) : null,
+        filteredByUserId: req.query?.userId ? String(req.query.userId) : null,
+      });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.delete("/api/locket/moments/:momentUid", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const momentUid = String(req.params?.momentUid || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xoá khoảnh khắc." });
+      }
+      if (!momentUid) {
+        return res.status(400).json({ message: "Thiếu momentUid." });
+      }
+      await locketService.deleteMoment({ userId, idToken, momentUid });
+      return res.json({ ok: true, message: "Đã xoá khoảnh khắc trên Locket!" });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.post("/api/locket/upload", upload.single("media"), async (req, res, next) => {
     const file = req.file;
     try {
       const userId = String(req.body?.userId || "").trim();
       const idToken = String(req.body?.idToken || "").trim();
       const caption = String(req.body?.caption || "");
+      const isPrivate = req.body?.isPrivate === "true" || req.body?.isPrivate === true;
 
       if (!file) {
         return res.status(400).json({ message: "Vui lòng chọn ảnh hoặc video để đăng." });
@@ -117,8 +176,8 @@ export const createApp = () => {
       }
 
       const output = isImage
-        ? await locketService.postImage({ userId, idToken, file, caption, overlay, recipients })
-        : await locketService.postVideo({ userId, idToken, file, caption, overlay, recipients });
+        ? await locketService.postImage({ userId, idToken, file, caption, overlay, recipients, isPrivate })
+        : await locketService.postVideo({ userId, idToken, file, caption, overlay, recipients, isPrivate });
 
       return res.json({
         ok: true,
@@ -144,13 +203,11 @@ export const createApp = () => {
 
   app.use((err, _req, res, _next) => {
     if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
-      return res.status(400).json({ message: "Dung lượng file vượt quá giới hạn 10MB." });
+      return res.status(400).json({ message: "Dung lượng file vượt quá giới hạn 15MB." });
     }
     const status = err.status || 500;
     const message = err.message || "Lỗi máy chủ nội bộ.";
-    if (process.env.NODE_ENV !== "production") {
-      console.error("[API Error]", status, message);
-    }
+    console.error("[API Error]", status, message);
     return res.status(status).json({ message });
   });
 
