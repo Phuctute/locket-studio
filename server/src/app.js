@@ -45,7 +45,7 @@ const parseRecipients = (raw) => {
 
 export const createApp = () => {
   const app = express();
-  const allowedOrigin = process.env.CORS_ORIGIN || "http://localhost:5173";
+  const allowedOrigin = process.env.CORS_ORIGIN || "http://localhost:5173,https://locket.vql.vn";
 
   app.use(
     cors({

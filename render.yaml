@@ -9,6 +9,8 @@ services:
         value: production
       - key: FFMPEG_PATH
         value: ffmpeg
+      - key: CORS_ORIGIN
+        value: https://locket.vql.vn
       - key: LOCKET_FIREBASE_API_KEY
         sync: false
       - key: LOCKET_APP_CHECK_TOKEN
