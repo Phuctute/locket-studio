@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { createApp } from "../src/app.js";
+import { buildOverlays } from "../src/locketService.js";
+
+describe("buildOverlays", () => {
+  it("returns empty array when caption and overlay text are empty", () => {
+    assert.deepEqual(buildOverlays({ caption: "   " }), []);
+    assert.deepEqual(buildOverlays(), []);
+  });
+
+  it("builds standard ultra_thin overlay for plain caption", () => {
+    const overlays = buildOverlays({ caption: "Xin chào Locket" });
+    assert.equal(overlays.length, 1);
+    assert.equal(overlays[0].overlay_id, "caption:standard");
+    assert.equal(overlays[0].data.text, "Xin chào Locket");
+    assert.equal(overlays[0].data.type, "standard");
+    assert.deepEqual(overlays[0].data.background.colors, []);
+  });
+
+  it("builds gradient overlay with custom colors and textColor", () => {
+    const overlays = buildOverlays({
+      caption: "Hoàng hôn",
+      overlay: {
+        type: "gradient",
+        text: "Hoàng hôn",
+        textColor: "#18181B",
+        colors: ["#FFB800", "#FF8A00", "invalid-color"],
+      },
+    });
+    assert.equal(overlays.length, 1);
+    assert.equal(overlays[0].data.type, "static_content");
+    assert.equal(overlays[0].data.text_color, "#18181B");
+    assert.deepEqual(overlays[0].data.background.colors, ["#FFB800", "#FF8A00"]);
+  });
+
+  it("builds time, location, and music overlays with prefixes and ids", () => {
+    const time = buildOverlays({ overlay: { type: "time", text: "20:30" } });
+    assert.equal(time[0].overlay_id, "caption:time");
+    assert.equal(time[0].data.text, "🕒 20:30");
+
+    const loc = buildOverlays({ overlay: { type: "location", text: "Sài Gòn" } });
+    assert.equal(loc[0].overlay_id, "caption:location");
+    assert.equal(loc[0].data.text, "📍 Sài Gòn");
+
+    const music = buildOverlays({ overlay: { type: "music", text: "Lofi Chill" } });
+    assert.equal(music[0].overlay_id, "caption:music");
+    assert.equal(music[0].data.text, "🎵 Lofi Chill");
+  });
+});
+
+describe("API routes", () => {
+  let server;
+  let baseUrl;
+  const originalApiKey = process.env.LOCKET_FIREBASE_API_KEY;
+
+  before(async () => {
+    delete process.env.LOCKET_FIREBASE_API_KEY;
+    const app = createApp();
+    await new Promise((resolve) => {
+      server = app.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address();
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(async () => {
+    if (originalApiKey !== undefined) {
+      process.env.LOCKET_FIREBASE_API_KEY = originalApiKey;
+    }
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it("GET /api/health returns ok and apiKeyConfigured status", async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.apiKeyConfigured, false);
+  });
+
+  it("GET / serves built Locket Studio web app HTML", async () => {
+    const res = await fetch(`${baseUrl}/`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") || "", /text\/html/);
+    const html = await res.text();
+    assert.match(html, /Locket Studio/);
+  });
+
+  it("POST /api/auth/login rejects incomplete body with 400", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "a@b.com" }),
+    });
+    assert.equal(res.status, 400);
+  });
+
+  it("POST /api/auth/login returns 500 with clear message when API key missing", async () => {
+    const res = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "a@b.com", password: "secret" }),
+    });
+    assert.equal(res.status, 500);
+    const json = await res.json();
+    assert.match(json.message, /LOCKET_FIREBASE_API_KEY/);
+  });
+
+  it("POST /api/locket/upload rejects missing media with 400", async () => {
+    const form = new FormData();
+    form.append("userId", "u1");
+    form.append("idToken", "t1");
+    const res = await fetch(`${baseUrl}/api/locket/upload`, { method: "POST", body: form });
+    assert.equal(res.status, 400);
+  });
+
+  it("POST /api/locket/upload rejects missing credentials with 400", async () => {
+    const form = new FormData();
+    form.append("media", new Blob(["fake-img"], { type: "image/webp" }), "test.webp");
+    const res = await fetch(`${baseUrl}/api/locket/upload`, { method: "POST", body: form });
+    assert.equal(res.status, 400);
+  });
+});

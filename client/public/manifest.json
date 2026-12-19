@@ -1,0 +1,8 @@
+{
+  "name": "Locket Studio",
+  "short_name": "Locket Studio",
+  "start_url": "./",
+  "display": "standalone",
+  "theme_color": "#09090b",
+  "background_color": "#09090b"
+}
