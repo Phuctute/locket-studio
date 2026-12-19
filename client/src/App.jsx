@@ -2,16 +2,15 @@ import { useEffect, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Clock,
-  Heart,
-  Loader2,
-  LogIn,
-  LogOut,
   Menu,
-  Send,
   Sparkles,
   Trash2,
+  User,
+  Users,
   Video,
+  X,
 } from "lucide-react";
 import LocketPreview from "./components/LocketPreview.jsx";
 import LoginModal from "./components/LoginModal.jsx";
@@ -41,11 +40,12 @@ export default function App() {
   const [history, setHistory] = useState(() => readStorage(HISTORY_STORAGE_KEY, []));
   const [savedFriends, setSavedFriends] = useState(() => readStorage(FRIENDS_STORAGE_KEY, []));
   const [selectedFriendUids, setSelectedFriendUids] = useState([]);
-  const [recipientMode, setRecipientMode] = useState("all"); // "all" | "selected"
+  const [recipientMode, setRecipientMode] = useState("all"); // "all" | "private" | "selected"
 
   const [uiTheme, setUiTheme] = useState(() => {
     try {
-      return localStorage.getItem(UI_THEME_STORAGE_KEY) || "dark";
+      const saved = localStorage.getItem(UI_THEME_STORAGE_KEY) || "dark";
+      return ["dark", "light", "luxury", "valentine"].includes(saved) ? saved : "dark";
     } catch {
       return "dark";
     }
@@ -66,6 +66,7 @@ export default function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [selectedMoment, setSelectedMoment] = useState(null);
 
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -139,6 +140,15 @@ export default function App() {
     }
   };
 
+  const persistHistory = (next) => {
+    setHistory(next);
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota exceeded
+    }
+  };
+
   const handleSaveApiKey = (key) => {
     setSavedApiKey(key);
     try {
@@ -146,19 +156,17 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    showToast("success", key ? "Đã lưu Locket Firebase API Key!" : "Đã xoá API Key.");
+    showToast("success", key ? "Đã lưu Firebase API Key!" : "Đã xoá API Key.");
   };
 
   const handleClearCache = () => {
-    setHistory([]);
+    persistHistory([]);
     saveFriends([]);
     setSelectedFriendUids([]);
     setRecipientMode("all");
     saveUser(null);
+    setSelectedMoment(null);
     try {
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
-      localStorage.removeItem(FRIENDS_STORAGE_KEY);
-      localStorage.removeItem(USER_STORAGE_KEY);
       localStorage.removeItem(API_KEY_STORAGE_KEY);
     } catch {
       // Ignore storage errors
@@ -166,16 +174,6 @@ export default function App() {
     setSavedApiKey("");
     setMenuOpen(false);
     showToast("success", "Đã xoá cache & lịch sử cục bộ!");
-  };
-
-  const pushHistory = (entry) => {
-    const next = [entry, ...history].slice(0, 12);
-    setHistory(next);
-    try {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore quota exceeded
-    }
   };
 
   const handleSelectFile = (selected) => {
@@ -252,15 +250,29 @@ export default function App() {
     };
   };
 
+  const recipientSummary =
+    recipientMode === "private"
+      ? "Riêng tư"
+      : recipientMode === "selected"
+        ? `${selectedFriendUids.length} bạn`
+        : "Tất cả";
+
   const handleSend = async () => {
     if (!file) {
-      showToast("error", "Hãy chọn ảnh hoặc video trước khi đăng.");
+      showToast("error", "Hãy chọn ảnh hoặc chụp trước khi gửi.");
       return;
     }
     if (!user) {
       setLoginOpen(true);
       return;
     }
+
+    const recipients =
+      recipientMode === "private"
+        ? [user.localId || "demo-user"]
+        : recipientMode === "selected"
+          ? selectedFriendUids
+          : [];
 
     setSending(true);
     try {
@@ -273,26 +285,26 @@ export default function App() {
             filter: filterId,
           });
       const overlay = buildOverlayPayload();
-      const recipients = recipientMode === "selected" ? selectedFriendUids : [];
-      const thumb = await createSmallThumbDataUrl(uploadFile);
+      const thumb = await createSmallThumbDataUrl(uploadFile, 320);
+
+      const entry = {
+        id: crypto.randomUUID(),
+        mediaType: isVideo ? "video" : "image",
+        caption: caption.trim(),
+        themeLabel: customColors.enabled ? "Tùy chỉnh" : activeTheme.label,
+        recipientsLabel: recipientSummary,
+        thumb,
+        mode: user.isDemo ? "demo" : "live",
+        createdAt: new Date().toLocaleTimeString("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      };
 
       if (user.isDemo) {
-        await new Promise((r) => setTimeout(r, 600));
-        pushHistory({
-          id: crypto.randomUUID(),
-          mediaType: isVideo ? "video" : "image",
-          caption: caption.trim(),
-          themeLabel: customColors.enabled ? "Tùy chỉnh" : activeTheme.label,
-          recipientsLabel:
-            recipients.length > 0 ? `${recipients.length} bạn` : "Tất cả",
-          thumb,
-          mode: "demo",
-          createdAt: new Date().toLocaleTimeString("vi-VN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        });
-        showToast("success", "Đã mô phỏng đăng lên Locket (chế độ Demo)!");
+        await new Promise((r) => setTimeout(r, 500));
+        persistHistory([entry, ...history].slice(0, 18));
+        showToast("success", "Đã mô phỏng gửi (chế độ Demo)!");
       } else {
         const res = await uploadMoment({
           file: uploadFile,
@@ -302,20 +314,7 @@ export default function App() {
           user,
           mode: runtimeMode,
         });
-        pushHistory({
-          id: crypto.randomUUID(),
-          mediaType: isVideo ? "video" : "image",
-          caption: caption.trim(),
-          themeLabel: customColors.enabled ? "Tùy chỉnh" : activeTheme.label,
-          recipientsLabel:
-            recipients.length > 0 ? `${recipients.length} bạn` : "Tất cả",
-          thumb,
-          mode: "live",
-          createdAt: new Date().toLocaleTimeString("vi-VN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        });
+        persistHistory([entry, ...history].slice(0, 18));
         showToast("success", res.message || "Đăng thành công lên Locket!");
       }
 
@@ -330,69 +329,60 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Sticky Top Navbar (inspired by locket.top) */}
+      {/* Clean 3-Part Header (Avatar/Login • Recipients • Menu) */}
       <header className="theme-header sticky top-0 z-40 border-b">
-        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#FFB800] to-[#FF8A00] text-white shadow-lg shadow-amber-500/25">
-              <Heart className="h-4.5 w-4.5 fill-white" />
-            </div>
-            <div>
-              <h1 className="text-sm font-black tracking-wide">LOCKET STUDIO</h1>
-              <p className="theme-muted text-[10px]">
-                {runtimeMode === "backend" ? "Kết nối Local Server" : "Web độc lập • Không cần server"}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
+        <div className="mx-auto flex w-full max-w-md items-center justify-between gap-2 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => (user ? saveUser(null) : setLoginOpen(true))}
+            title={user ? "Nhấn để đăng xuất" : "Đăng nhập Locket"}
+            className="theme-elevated flex h-10 items-center gap-2 rounded-full px-3 text-xs font-semibold transition hover:opacity-85"
+          >
             {user ? (
-              <>
-                <div className="theme-elevated hidden items-center gap-1.5 rounded-full py-1 pl-2 pr-3 text-xs sm:flex">
-                  {user.isDemo ? (
-                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                  ) : (
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  )}
-                  <span className="max-w-[110px] truncate">
-                    {user.isDemo ? "Demo" : user.displayName || user.email}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => saveUser(null)}
-                  title="Đăng xuất"
-                  className="theme-elevated rounded-full p-2 transition hover:opacity-80"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </>
+              user.isDemo ? (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="max-w-[78px] truncate">Demo</span>
+                </>
+              ) : (
+                <>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  <span className="max-w-[78px] truncate">{user.displayName || user.email}</span>
+                </>
+              )
             ) : (
-              <button
-                type="button"
-                onClick={() => setLoginOpen(true)}
-                className="theme-accent-btn flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition hover:brightness-110"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Đăng nhập
-              </button>
+              <>
+                <User className="h-4 w-4 text-amber-400" />
+                <span>Đăng nhập</span>
+              </>
             )}
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              aria-label="Mở menu"
-              className="theme-elevated rounded-full p-2 transition hover:opacity-80"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              document.getElementById("recipients-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }}
+            className="theme-elevated flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition hover:opacity-85"
+          >
+            <Users className="h-3.5 w-3.5 text-amber-400" />
+            <span>{recipientSummary}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Mở menu"
+            className="theme-elevated flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-85"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
         </div>
       </header>
 
-      {/* Main Content */}
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 py-5">
-        <main className="theme-card space-y-5 rounded-[32px] p-5 shadow-2xl backdrop-blur-xl">
+      {/* Single-Column Mobile-First Studio */}
+      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-5">
+        <main className="space-y-5">
           <LocketPreview
             file={file}
             previewUrl={previewUrl}
@@ -403,117 +393,145 @@ export default function App() {
             zoom={zoom}
             offset={offset}
             filterId={filterId}
+            sending={sending}
             onFilterChange={setFilterId}
             onZoomChange={setZoom}
             onOffsetChange={setOffset}
             onSelectFile={handleSelectFile}
             onClear={handleClearMedia}
+            onSend={handleSend}
           />
 
-          <OverlayPicker
-            caption={caption}
-            onCaptionChange={setCaption}
-            selectedThemeId={themeId}
-            onSelectTheme={handleSelectTheme}
-            customColors={customColors}
-            onCustomColorsChange={setCustomColors}
-            recipientMode={recipientMode}
-            onRecipientModeChange={setRecipientMode}
-            savedFriends={savedFriends}
-            selectedFriendUids={selectedFriendUids}
-            onToggleFriend={handleToggleFriend}
-            onAddFriend={handleAddFriend}
-            onRemoveFriend={handleRemoveFriend}
-          />
-
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={sending || !file}
-            className="theme-accent-btn flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-bold shadow-lg transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {!user ? "Đăng nhập để gửi" : sending ? "Đang xử lý & gửi..." : "Gửi lên Locket"}
-          </button>
+          <div className="theme-card rounded-3xl p-4 shadow-xl">
+            <OverlayPicker
+              caption={caption}
+              onCaptionChange={setCaption}
+              selectedThemeId={themeId}
+              onSelectTheme={handleSelectTheme}
+              customColors={customColors}
+              onCustomColorsChange={setCustomColors}
+              recipientMode={recipientMode}
+              onRecipientModeChange={setRecipientMode}
+              savedFriends={savedFriends}
+              selectedFriendUids={selectedFriendUids}
+              onToggleFriend={handleToggleFriend}
+              onAddFriend={handleAddFriend}
+              onRemoveFriend={handleRemoveFriend}
+            />
+          </div>
         </main>
 
-        {/* Recent History */}
+        {/* 3-Column History Grid */}
         {history.length > 0 && (
-          <section className="theme-card mt-6 rounded-3xl p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="theme-muted flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+          <section className="mt-7">
+            <div className="mb-3 flex items-center justify-between px-1">
+              <h2 className="theme-muted flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
                 <Clock className="h-3.5 w-3.5" />
-                Lịch sử đăng gần đây
+                Lịch sử ({history.length})
+                <ChevronDown className="h-3.5 w-3.5" />
               </h2>
               <button
                 type="button"
-                onClick={() => {
-                  setHistory([]);
-                  localStorage.removeItem(HISTORY_STORAGE_KEY);
-                }}
-                className="theme-muted flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition hover:opacity-80"
+                onClick={() => persistHistory([])}
+                className="theme-muted flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] hover:opacity-80"
               >
                 <Trash2 className="h-3 w-3" />
-                Xóa
+                Xoá
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+
+            <div className="grid grid-cols-3 gap-2">
               {history.map((item) => (
-                <div
+                <button
                   key={item.id}
-                  className="theme-elevated flex items-center gap-3 rounded-2xl p-2.5"
+                  type="button"
+                  onClick={() => setSelectedMoment(item)}
+                  className="theme-elevated group relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
                 >
                   {item.thumb ? (
-                    <img
-                      src={item.thumb}
-                      alt=""
-                      className="h-12 w-12 shrink-0 rounded-xl object-cover"
-                    />
+                    <img src={item.thumb} alt="" className="h-full w-full object-cover" />
                   ) : (
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-black/20">
-                      <Video className="h-5 w-5" />
+                    <div className="flex h-full w-full items-center justify-center bg-black/25">
+                      <Video className="h-6 w-6 opacity-70" />
                     </div>
                   )}
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium">
-                      {item.caption || "(Không có chú thích)"}
-                    </p>
-                    <div className="theme-muted mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span>{item.createdAt}</span>
-                      <span>•</span>
-                      <span>{item.themeLabel}</span>
-                      {item.recipientsLabel && (
-                        <>
-                          <span>•</span>
-                          <span>{item.recipientsLabel}</span>
-                        </>
-                      )}
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 font-medium ${
-                          item.mode === "demo"
-                            ? "bg-amber-500/15 text-amber-400"
-                            : "bg-emerald-500/15 text-emerald-400"
-                        }`}
-                      >
-                        {item.mode === "demo" ? "Demo" : "Live"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                  <span
+                    className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${
+                      item.mode === "demo" ? "bg-amber-400" : "bg-emerald-400"
+                    }`}
+                  />
+                </button>
               ))}
             </div>
           </section>
         )}
-
-        {/* Footer with live status indicator */}
-        <footer className="theme-muted mt-auto flex flex-col items-center gap-1.5 pb-2 pt-7 text-center text-[11px]">
-          <div className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-            <span>Sẵn sàng hoạt động</span>
-          </div>
-          <p>Locket Studio v1.1</p>
-        </footer>
       </div>
+
+      {/* Moment Detail Modal */}
+      {selectedMoment && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedMoment(null)}
+        >
+          <div
+            className="theme-card relative w-full max-w-sm rounded-[32px] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedMoment(null)}
+              aria-label="Đóng"
+              className="absolute right-6 top-6 z-10 rounded-full bg-black/55 p-2 text-white backdrop-blur-md hover:bg-black/75"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="relative aspect-square w-full overflow-hidden rounded-[26px] bg-black/30">
+              {selectedMoment.thumb ? (
+                <img
+                  src={selectedMoment.thumb}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center">
+                  <Video className="h-12 w-12 opacity-60" />
+                </div>
+              )}
+              {selectedMoment.caption && (
+                <div className="absolute inset-x-4 bottom-4 flex justify-center">
+                  <div className="rounded-full bg-black/60 px-4 py-1.5 text-center text-xs font-semibold text-white backdrop-blur-md">
+                    {selectedMoment.caption}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between px-1 text-xs">
+              <div className="theme-muted flex items-center gap-1.5">
+                <span className="font-semibold text-amber-400">
+                  {selectedMoment.mode === "demo" ? "Demo" : "Live"}
+                </span>
+                <span>•</span>
+                <span>{selectedMoment.createdAt}</span>
+                <span>•</span>
+                <span>{selectedMoment.recipientsLabel || "Tất cả"}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  persistHistory(history.filter((h) => h.id !== selectedMoment.id));
+                  setSelectedMoment(null);
+                }}
+                aria-label="Xoá khoảnh khắc"
+                className="rounded-full p-2 text-red-400 transition hover:bg-red-500/15"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast */}
       {toast && (

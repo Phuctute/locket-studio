@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Camera,
-  Image as ImageIcon,
   ImagePlus,
+  Loader2,
   Move,
   RefreshCw,
-  RotateCcw,
+  Send,
   X,
-  ZoomIn,
 } from "lucide-react";
 import { buildOverlayStyle } from "../constants/themes.js";
 import { PHOTO_FILTERS, getFilterCss } from "../utils/imageCrop.js";
+
+const ZOOM_STEPS = [1, 1.5, 2];
+
+const formatMb = (bytes) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 
 export default function LocketPreview({
   file,
@@ -22,19 +25,21 @@ export default function LocketPreview({
   zoom,
   offset,
   filterId,
+  sending,
   onFilterChange,
   onZoomChange,
   onOffsetChange,
   onSelectFile,
   onClear,
+  onSend,
 }) {
   const inputRef = useRef(null);
   const dragRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
-  const [sourceMode, setSourceMode] = useState("gallery"); // "gallery" | "camera"
-  const [facingMode, setFacingMode] = useState("user"); // "user" | "environment"
+  const [cameraActive, setCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState("user");
   const [cameraError, setCameraError] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
@@ -49,7 +54,7 @@ export default function LocketPreview({
   }, []);
 
   useEffect(() => {
-    if (sourceMode !== "camera") {
+    if (!cameraActive || previewUrl) {
       stopCamera();
       return undefined;
     }
@@ -58,7 +63,7 @@ export default function LocketPreview({
     setCameraError("");
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Trình duyệt này không hỗ trợ mở camera trực tiếp.");
+      setCameraError("Trình duyệt không hỗ trợ mở camera trực tiếp.");
       return undefined;
     }
 
@@ -79,7 +84,7 @@ export default function LocketPreview({
       })
       .catch(() => {
         if (!cancelled) {
-          setCameraError("Không thể mở camera. Vui lòng cấp quyền truy cập camera.");
+          setCameraError("Không thể mở camera. Vui lòng cấp quyền truy cập.");
         }
       });
 
@@ -87,7 +92,7 @@ export default function LocketPreview({
       cancelled = true;
       stopCamera();
     };
-  }, [sourceMode, facingMode, stopCamera]);
+  }, [cameraActive, facingMode, previewUrl, stopCamera]);
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
@@ -102,7 +107,7 @@ export default function LocketPreview({
     setIsDraggingOver(false);
     const dropped = e.dataTransfer.files?.[0];
     if (dropped) {
-      setSourceMode("gallery");
+      setCameraActive(false);
       onSelectFile(dropped);
     }
   };
@@ -131,7 +136,7 @@ export default function LocketPreview({
         if (!blob) return;
         const captured = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
         stopCamera();
-        setSourceMode("gallery");
+        setCameraActive(false);
         onSelectFile(captured);
       },
       "image/jpeg",
@@ -139,8 +144,30 @@ export default function LocketPreview({
     );
   };
 
+  const handleShutterClick = () => {
+    if (!cameraActive) {
+      setCameraActive(true);
+      return;
+    }
+    handleCapture();
+  };
+
+  const handleFlipOrOpenCamera = () => {
+    if (!cameraActive) {
+      setCameraActive(true);
+      return;
+    }
+    setFacingMode((m) => (m === "user" ? "environment" : "user"));
+  };
+
+  const handleCycleZoom = () => {
+    const nextIdx = (ZOOM_STEPS.findIndex((s) => Math.abs(s - zoom) < 0.1) + 1) % ZOOM_STEPS.length;
+    onZoomChange(ZOOM_STEPS[nextIdx]);
+    if (ZOOM_STEPS[nextIdx] === 1) onOffsetChange({ x: 0, y: 0 });
+  };
+
   const handlePointerDown = (e) => {
-    if (!previewUrl || isVideo || sourceMode === "camera") return;
+    if (!previewUrl || isVideo) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       startX: e.clientX,
@@ -170,32 +197,23 @@ export default function LocketPreview({
   const filterCss = getFilterCss(filterId);
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      {/* Gallery vs Camera Toggle */}
-      <div className="theme-elevated inline-flex items-center rounded-full p-1 text-xs font-semibold">
-        <button
-          type="button"
-          onClick={() => setSourceMode("gallery")}
-          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition ${
-            sourceMode === "gallery" ? "theme-accent-btn shadow-sm" : "theme-muted"
-          }`}
-        >
-          <ImageIcon className="h-3.5 w-3.5" />
-          Thư viện
-        </button>
-        <button
-          type="button"
-          onClick={() => setSourceMode("camera")}
-          className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition ${
-            sourceMode === "camera" ? "theme-accent-btn shadow-sm" : "theme-muted"
-          }`}
-        >
-          <Camera className="h-3.5 w-3.5" />
-          Camera
-        </button>
-      </div>
+    <div className="flex flex-col items-center gap-4">
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          const chosen = e.target.files?.[0];
+          if (chosen) {
+            setCameraActive(false);
+            onSelectFile(chosen);
+          }
+          e.target.value = "";
+        }}
+      />
 
-      {/* 1:1 Locket Frame */}
+      {/* 1:1 Squircle Viewfinder */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -206,65 +224,11 @@ export default function LocketPreview({
         className={`relative aspect-square w-full max-w-[360px] overflow-hidden rounded-[42px] border transition ${
           isDraggingOver
             ? "border-amber-400 bg-amber-500/10 ring-4 ring-amber-400/20"
-            : "border-white/10 bg-[#121216]"
-        } shadow-[0_24px_80px_rgba(0,0,0,0.45)]`}
+            : "bg-[#121216]"
+        } shadow-[0_24px_70px_rgba(0,0,0,0.42)]`}
         style={{ borderColor: isDraggingOver ? undefined : "var(--border-color)" }}
       >
-        <input
-          ref={inputRef}
-          type="file"
-          accept="image/*,video/*"
-          className="hidden"
-          onChange={(e) => {
-            const chosen = e.target.files?.[0];
-            if (chosen) {
-              setSourceMode("gallery");
-              onSelectFile(chosen);
-            }
-            e.target.value = "";
-          }}
-        />
-
-        {sourceMode === "camera" ? (
-          <div className="relative h-full w-full bg-black">
-            {cameraError ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-zinc-300">
-                <Camera className="h-8 w-8 text-amber-400" />
-                <p>{cameraError}</p>
-              </div>
-            ) : (
-              <>
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="h-full w-full object-cover"
-                  style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
-                />
-
-                <div className="absolute inset-x-0 bottom-5 flex items-center justify-center gap-5">
-                  <button
-                    type="button"
-                    onClick={() => setFacingMode((m) => (m === "user" ? "environment" : "user"))}
-                    aria-label="Đổi camera"
-                    className="flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md transition hover:bg-black/75"
-                  >
-                    <RefreshCw className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCapture}
-                    aria-label="Chụp ảnh"
-                    className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white/20 backdrop-blur-sm transition active:scale-95"
-                  >
-                    <span className="h-12 w-12 rounded-full bg-white" />
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        ) : previewUrl ? (
+        {previewUrl ? (
           <>
             {isVideo ? (
               <video src={previewUrl} controls playsInline className="h-full w-full object-cover" />
@@ -290,14 +254,22 @@ export default function LocketPreview({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onClear}
-              aria-label="Xóa file"
-              className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md transition hover:bg-black/80"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            {!isVideo && (
+              <>
+                <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-1 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-medium text-zinc-100 backdrop-blur-md">
+                  <Move className="h-3 w-3" />
+                  Kéo để căn
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCycleZoom}
+                  title="Đổi mức zoom"
+                  className="absolute right-4 top-4 z-10 rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md transition hover:bg-black/75"
+                >
+                  {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
+                </button>
+              </>
+            )}
 
             {displayText && (
               <div className="pointer-events-none absolute inset-x-4 bottom-5 z-10 flex justify-center">
@@ -309,14 +281,36 @@ export default function LocketPreview({
                 </div>
               </div>
             )}
-
-            {!isVideo && (
-              <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-1 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-medium text-zinc-200 backdrop-blur-md">
-                <Move className="h-3 w-3" />
-                Kéo để căn
-              </div>
-            )}
           </>
+        ) : cameraActive ? (
+          <div className="relative h-full w-full bg-black">
+            {cameraError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-zinc-300">
+                <Camera className="h-8 w-8 text-amber-400" />
+                <p>{cameraError}</p>
+              </div>
+            ) : (
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                className="h-full w-full object-cover"
+                style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                stopCamera();
+                setCameraActive(false);
+              }}
+              aria-label="Tắt camera"
+              className="absolute right-4 top-4 rounded-full bg-black/50 p-2 text-white backdrop-blur-md hover:bg-black/75"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -327,63 +321,114 @@ export default function LocketPreview({
               <ImagePlus className="h-8 w-8 text-amber-400" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-white">Chọn hoặc kéo thả ảnh / video</p>
-              <p className="mt-1 text-xs text-zinc-400">Hỗ trợ ảnh vuông tự động & video tối đa 10MB</p>
+              <p className="text-sm font-semibold text-white">Chọn ảnh / video hoặc mở Camera</p>
+              <p className="mt-1 text-xs text-zinc-400">Hỗ trợ ảnh vuông & video tối đa 10MB</p>
             </div>
           </button>
         )}
       </div>
 
-      {/* Zoom & Filter controls for images */}
-      {sourceMode === "gallery" && file && !isVideo && (
-        <div className="w-full max-w-[360px] space-y-2">
-          <div className="theme-elevated flex items-center gap-3 rounded-2xl px-3.5 py-2">
-            <ZoomIn className="h-4 w-4 shrink-0 text-amber-400" />
-            <input
-              type="range"
-              min="1"
-              max="2.5"
-              step="0.02"
-              value={zoom}
-              onChange={(e) => onZoomChange(Number(e.target.value))}
-              className="h-1.5 flex-1 cursor-pointer accent-amber-400"
-            />
-            <span className="theme-muted w-9 text-right text-[11px] font-medium">
-              {zoom.toFixed(1)}x
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                onZoomChange(1);
-                onOffsetChange({ x: 0, y: 0 });
-                onFilterChange("none");
-              }}
-              title="Đặt lại khung & bộ lọc"
-              className="theme-muted rounded-lg p-1 transition hover:opacity-80"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {PHOTO_FILTERS.map((f) => {
-              const active = filterId === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => onFilterChange(f.id)}
-                  className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                    active ? "theme-accent-btn shadow-sm" : "theme-elevated theme-muted hover:opacity-85"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
+      {/* File size + quick filter strip when media selected */}
+      {previewUrl && file && (
+        <div className="flex w-full max-w-[360px] flex-col items-center gap-2">
+          <p className="theme-muted text-[11px] font-medium">
+            Dung lượng {isVideo ? "video" : "ảnh"}: <span className="font-semibold">{formatMb(file.size)}</span>
+          </p>
+          {!isVideo && (
+            <div className="no-scrollbar flex max-w-full items-center gap-1.5 overflow-x-auto pb-0.5">
+              {PHOTO_FILTERS.map((f) => {
+                const active = filterId === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onFilterChange(f.id)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                      active ? "theme-accent-btn shadow-sm" : "theme-elevated theme-muted hover:opacity-85"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
+
+      {/* Authentic Locket 3-Button Bar */}
+      <div className="flex w-full max-w-[300px] items-center justify-between px-2">
+        {previewUrl ? (
+          <>
+            <button
+              type="button"
+              onClick={onClear}
+              disabled={sending}
+              aria-label="Huỷ"
+              title="Huỷ / Chọn lại"
+              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80 disabled:opacity-40"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onSend}
+              disabled={sending}
+              aria-label="Gửi lên Locket"
+              title="Gửi lên Locket"
+              className="theme-accent-btn flex h-[72px] w-[72px] items-center justify-center rounded-full shadow-xl transition hover:brightness-110 active:scale-95 disabled:opacity-60"
+            >
+              {sending ? <Loader2 className="h-7 w-7 animate-spin" /> : <Send className="h-7 w-7" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              disabled={sending}
+              aria-label="Đổi ảnh"
+              title="Đổi ảnh / video"
+              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80 disabled:opacity-40"
+            >
+              <ImagePlus className="h-5 w-5" />
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              aria-label="Thư viện"
+              title="Chọn từ thư viện"
+              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80"
+            >
+              <ImagePlus className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleShutterClick}
+              aria-label={cameraActive ? "Chụp ảnh" : "Mở camera"}
+              title={cameraActive ? "Chụp ảnh" : "Mở camera"}
+              className="flex h-[72px] w-[72px] items-center justify-center rounded-full border-4 border-amber-400 bg-transparent p-1.5 shadow-xl transition active:scale-95"
+            >
+              <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-[#FFB800] to-[#FF8A00] text-zinc-950">
+                {!cameraActive && <Camera className="h-6 w-6" />}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleFlipOrOpenCamera}
+              aria-label="Lật camera"
+              title="Lật camera trước / sau"
+              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80"
+            >
+              <RefreshCw className="h-5 w-5" />
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 }

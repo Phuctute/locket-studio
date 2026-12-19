@@ -54,6 +54,13 @@ describe("buildOverlays", () => {
     const weather = buildOverlays({ overlay: { type: "weather", text: "28°C Nắng nhẹ" } });
     assert.equal(weather[0].overlay_id, "caption:weather");
     assert.equal(weather[0].data.text, "🌤️ 28°C Nắng nhẹ");
+
+    const streak = buildOverlays({
+      overlay: { type: "streak", text: "12 ngày", colors: ["#FFB800", "#FF512F"] },
+    });
+    assert.equal(streak[0].overlay_id, "caption:streak");
+    assert.equal(streak[0].data.type, "static_content");
+    assert.equal(streak[0].data.text, "🔥 12 ngày");
   });
 });
 

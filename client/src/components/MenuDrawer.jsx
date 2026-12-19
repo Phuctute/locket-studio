@@ -20,16 +20,14 @@ export default function MenuDrawer({
 
   if (!open) return null;
 
-  const currentThemeObj = UI_THEMES.find((t) => t.id === uiTheme) || UI_THEMES[0];
-  const isLight = currentThemeObj.isLight;
+  const isLight = (UI_THEMES.find((t) => t.id === uiTheme) || UI_THEMES[0]).isLight;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm">
       <div className="flex-1" onClick={onClose} />
-      <aside className="theme-card flex h-full w-full max-w-[330px] flex-col overflow-y-auto border-y-0 border-r-0 p-5 shadow-2xl">
-        {/* Top Row */}
-        <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-base font-black tracking-wide">MENU</h2>
+      <aside className="theme-card flex h-full w-full max-w-[300px] flex-col overflow-y-auto border-y-0 border-r-0 p-5 shadow-2xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-sm font-black tracking-wider">MENU</h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -50,21 +48,19 @@ export default function MenuDrawer({
           </div>
         </div>
 
-        {/* Status badge */}
-        <div className="theme-elevated mb-5 flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs">
-          <div className="flex items-center gap-2 font-medium">
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
-            Sẵn sàng hoạt động
-          </div>
+        <div className="theme-elevated mb-5 flex items-center justify-between rounded-2xl px-3.5 py-2 text-xs">
+          <span className="flex items-center gap-2 font-medium">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+            Sẵn sàng
+          </span>
           <span className="theme-muted text-[11px]">
             {runtimeMode === "backend" ? "Local Server" : "Web Độc Lập"}
           </span>
         </div>
 
-        {/* Theme Grid (inspired by locket.top/settings) */}
         <section className="mb-5">
-          <h3 className="theme-muted mb-2.5 text-[11px] font-bold uppercase tracking-wider">
-            Chọn Giao Diện ({UI_THEMES.length})
+          <h3 className="theme-muted mb-2 text-[11px] font-bold uppercase tracking-wider">
+            Giao diện
           </h3>
           <div className="grid grid-cols-2 gap-2">
             {UI_THEMES.map((theme) => {
@@ -74,13 +70,11 @@ export default function MenuDrawer({
                   key={theme.id}
                   type="button"
                   onClick={() => onSelectUiTheme(theme.id)}
-                  className={`flex flex-col gap-1.5 rounded-2xl border p-2.5 text-left transition ${
-                    active ? "ring-2" : "hover:opacity-90"
-                  }`}
+                  className="flex flex-col gap-1.5 rounded-2xl border p-2.5 text-left transition hover:opacity-90"
                   style={{
                     backgroundColor: theme.swatches[1],
                     color: theme.isLight ? "#18181b" : "#f4f4f5",
-                    borderColor: active ? theme.swatches[2] : "rgba(128,128,128,0.22)",
+                    borderColor: active ? theme.swatches[2] : "rgba(128,128,128,0.24)",
                     boxShadow: active ? `0 0 0 1px ${theme.swatches[2]}` : "none",
                   }}
                 >
@@ -89,7 +83,7 @@ export default function MenuDrawer({
                     {theme.swatches.map((color, idx) => (
                       <span
                         key={idx}
-                        className="h-3.5 w-3.5 rounded-full border border-black/15"
+                        className="h-3 w-3 rounded-full border border-black/15"
                         style={{ backgroundColor: color }}
                       />
                     ))}
@@ -100,17 +94,12 @@ export default function MenuDrawer({
           </div>
         </section>
 
-        {/* API Key & Cache settings */}
         <section className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border-color)" }}>
-          <h3 className="theme-muted text-[11px] font-bold uppercase tracking-wider">
-            Cấu hình API & Cache
-          </h3>
-
           {runtimeMode === "standalone" && (
             <div className="space-y-2">
               <label className="flex items-center gap-1.5 text-xs font-medium">
                 <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-                Locket Firebase API Key
+                Firebase API Key
               </label>
               <input
                 type="password"
@@ -124,7 +113,7 @@ export default function MenuDrawer({
                 onClick={() => onSaveApiKey(apiKeyDraft.trim())}
                 className="theme-accent-btn w-full rounded-xl py-2 text-xs font-bold transition hover:brightness-110"
               >
-                Lưu API Key
+                Lưu Key
               </button>
             </div>
           )}
@@ -138,10 +127,6 @@ export default function MenuDrawer({
             Xoá Cache & Lịch sử
           </button>
         </section>
-
-        <p className="theme-muted mt-auto pt-5 text-center text-[11px]">
-          Locket Studio v1.1 • Tham khảo UX locket.top
-        </p>
       </aside>
     </div>
   );

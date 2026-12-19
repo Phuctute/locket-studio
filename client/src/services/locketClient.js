@@ -9,6 +9,7 @@ const OVERLAY_PREFIX = {
   music: "🎵 ",
   review: "⭐ ",
   weather: "🌤️ ",
+  streak: "🔥 ",
 };
 
 const normalizeHexColor = (value, fallback) => {
@@ -27,7 +28,7 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
   const prefix = OVERLAY_PREFIX[type] || "";
   const text = prefix && !rawText.startsWith(prefix.trim()) ? `${prefix}${rawText}` : rawText;
 
-  const isColored = type === "color" || type === "gradient";
+  const isColored = type === "color" || type === "gradient" || type === "streak";
   const bgColors = isColored
     ? Array.isArray(overlay?.colors)
       ? overlay.colors
@@ -57,7 +58,9 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
             ? "caption:review"
             : type === "weather"
               ? "caption:weather"
-              : "caption:standard";
+              : type === "streak"
+                ? "caption:streak"
+                : "caption:standard";
 
   return [
     {

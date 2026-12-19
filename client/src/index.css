@@ -5,11 +5,11 @@
 :root,
 [data-ui-theme="dark"] {
   --bg-page: #09090b;
-  --bg-glow-1: rgba(255, 184, 0, 0.13);
+  --bg-glow-1: rgba(255, 184, 0, 0.12);
   --bg-glow-2: rgba(255, 138, 0, 0.08);
-  --bg-card: rgba(18, 18, 22, 0.88);
-  --bg-elevated: rgba(255, 255, 255, 0.06);
-  --bg-header: rgba(9, 9, 11, 0.72);
+  --bg-card: rgba(18, 18, 22, 0.9);
+  --bg-elevated: rgba(255, 255, 255, 0.07);
+  --bg-header: rgba(9, 9, 11, 0.78);
   --text-main: #f4f4f5;
   --text-muted: #a1a1aa;
   --border-color: rgba(255, 255, 255, 0.11);
@@ -20,11 +20,11 @@
 
 [data-ui-theme="light"] {
   --bg-page: #f3f4f6;
-  --bg-glow-1: rgba(245, 158, 11, 0.14);
-  --bg-glow-2: rgba(37, 99, 235, 0.08);
-  --bg-card: rgba(255, 255, 255, 0.94);
-  --bg-elevated: rgba(15, 23, 42, 0.05);
-  --bg-header: rgba(255, 255, 255, 0.82);
+  --bg-glow-1: rgba(245, 158, 11, 0.12);
+  --bg-glow-2: rgba(37, 99, 235, 0.06);
+  --bg-card: rgba(255, 255, 255, 0.95);
+  --bg-elevated: rgba(15, 23, 42, 0.06);
+  --bg-header: rgba(255, 255, 255, 0.86);
   --text-main: #18181b;
   --text-muted: #52525b;
   --border-color: rgba(15, 23, 42, 0.12);
@@ -36,13 +36,13 @@
 [data-ui-theme="luxury"] {
   --bg-page: #09090b;
   --bg-glow-1: rgba(220, 165, 76, 0.16);
-  --bg-glow-2: rgba(143, 107, 41, 0.09);
-  --bg-card: rgba(23, 22, 24, 0.92);
-  --bg-elevated: rgba(220, 165, 76, 0.08);
-  --bg-header: rgba(9, 9, 11, 0.78);
+  --bg-glow-2: rgba(143, 107, 41, 0.08);
+  --bg-card: rgba(23, 22, 24, 0.94);
+  --bg-elevated: rgba(220, 165, 76, 0.09);
+  --bg-header: rgba(9, 9, 11, 0.82);
   --text-main: #f5e6c8;
   --text-muted: #b8a581;
-  --border-color: rgba(220, 165, 76, 0.22);
+  --border-color: rgba(220, 165, 76, 0.24);
   --accent-1: #dca54c;
   --accent-2: #b5832c;
   --accent-text: #12100e;
@@ -51,10 +51,10 @@
 [data-ui-theme="valentine"] {
   --bg-page: #faeef3;
   --bg-glow-1: rgba(233, 109, 123, 0.18);
-  --bg-glow-2: rgba(169, 145, 247, 0.16);
-  --bg-card: rgba(255, 255, 255, 0.92);
-  --bg-elevated: rgba(233, 109, 123, 0.09);
-  --bg-header: rgba(255, 247, 250, 0.85);
+  --bg-glow-2: rgba(169, 145, 247, 0.14);
+  --bg-card: rgba(255, 255, 255, 0.94);
+  --bg-elevated: rgba(233, 109, 123, 0.1);
+  --bg-header: rgba(255, 247, 250, 0.86);
   --text-main: #3f1d2e;
   --text-muted: #7c4d63;
   --border-color: rgba(233, 109, 123, 0.22);
@@ -63,73 +63,13 @@
   --accent-text: #ffffff;
 }
 
-[data-ui-theme="forest"] {
-  --bg-page: #0f1612;
-  --bg-glow-1: rgba(30, 184, 84, 0.14);
-  --bg-glow-2: rgba(29, 185, 144, 0.09);
-  --bg-card: rgba(20, 30, 24, 0.9);
-  --bg-elevated: rgba(255, 255, 255, 0.06);
-  --bg-header: rgba(15, 22, 18, 0.78);
-  --text-main: #e8f5ec;
-  --text-muted: #8fb39b;
-  --border-color: rgba(30, 184, 84, 0.22);
-  --accent-1: #1eb854;
-  --accent-2: #1db990;
-  --accent-text: #06210f;
-}
-
-[data-ui-theme="ocean"] {
-  --bg-page: #0a1420;
-  --bg-glow-1: rgba(56, 189, 248, 0.16);
-  --bg-glow-2: rgba(2, 132, 199, 0.1);
-  --bg-card: rgba(15, 29, 44, 0.9);
-  --bg-elevated: rgba(56, 189, 248, 0.08);
-  --bg-header: rgba(10, 20, 32, 0.78);
-  --text-main: #e6f4fe;
-  --text-muted: #8bb4d1;
-  --border-color: rgba(56, 189, 248, 0.22);
-  --accent-1: #38bdf8;
-  --accent-2: #0284c7;
-  --accent-text: #062033;
-}
-
-[data-ui-theme="synthwave"] {
-  --bg-page: #180f35;
-  --bg-glow-1: rgba(231, 121, 193, 0.2);
-  --bg-glow-2: rgba(88, 199, 243, 0.14);
-  --bg-card: rgba(33, 21, 74, 0.9);
-  --bg-elevated: rgba(255, 255, 255, 0.08);
-  --bg-header: rgba(24, 15, 53, 0.78);
-  --text-main: #f9ecff;
-  --text-muted: #c2b0e6;
-  --border-color: rgba(231, 121, 193, 0.28);
-  --accent-1: #e779c1;
-  --accent-2: #58c7f3;
-  --accent-text: #1b0b2e;
-}
-
-[data-ui-theme="coffee"] {
-  --bg-page: #1b1310;
-  --bg-glow-1: rgba(219, 146, 75, 0.16);
-  --bg-glow-2: rgba(164, 106, 62, 0.1);
-  --bg-card: rgba(35, 25, 21, 0.92);
-  --bg-elevated: rgba(255, 241, 224, 0.06);
-  --bg-header: rgba(27, 19, 16, 0.8);
-  --text-main: #f5e9dc;
-  --text-muted: #b89f8a;
-  --border-color: rgba(219, 146, 75, 0.22);
-  --accent-1: #db924b;
-  --accent-2: #a46a3e;
-  --accent-text: #1c120b;
-}
-
 body {
   background: radial-gradient(circle at top, var(--bg-glow-1), transparent 44%),
     radial-gradient(circle at bottom right, var(--bg-glow-2), transparent 38%),
     var(--bg-page);
   color: var(--text-main);
   min-height: 100vh;
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 .theme-header {

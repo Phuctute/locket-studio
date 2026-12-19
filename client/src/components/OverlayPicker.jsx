@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Palette, Plus, Users, X } from "lucide-react";
-import { OVERLAY_THEMES } from "../constants/themes.js";
+import { OVERLAY_THEMES, QUICK_EMOJIS } from "../constants/themes.js";
 
 export default function OverlayPicker({
   caption,
@@ -29,20 +29,39 @@ export default function OverlayPicker({
     setFriendUid("");
   };
 
+  const appendEmoji = (emoji) => {
+    onCaptionChange(`${caption}${emoji}`.slice(0, 100));
+  };
+
   return (
     <div className="space-y-3">
-      <div>
+      <div className="space-y-2">
         <input
           type="text"
           maxLength={100}
           value={caption}
           onChange={(e) => onCaptionChange(e.target.value)}
           placeholder="Thêm chú thích (caption)..."
-          className="theme-input w-full rounded-2xl px-4 py-3 text-sm outline-none transition focus:ring-2 focus:ring-amber-400/50"
+          className="theme-input w-full rounded-2xl px-4 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-amber-400/50"
         />
+
+        {/* Quick emojis row (replaces 60+ bloated sticker/zodiac buttons) */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+          {QUICK_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => appendEmoji(emoji)}
+              className="theme-elevated shrink-0 rounded-full px-2.5 py-1 text-sm transition hover:scale-105 active:scale-95"
+              title={`Thêm ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Caption themes */}
+      {/* Streamlined Caption & Gradient Presets */}
       <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
         {OVERLAY_THEMES.map((theme) => {
           const active = !customColors.enabled && selectedThemeId === theme.id;
@@ -54,14 +73,14 @@ export default function OverlayPicker({
                 onCustomColorsChange({ ...customColors, enabled: false });
                 onSelectTheme(theme);
               }}
-              className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
+              className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                 active
                   ? "border-amber-400 bg-amber-400/15"
                   : "theme-elevated theme-muted hover:opacity-90"
               }`}
             >
               <span
-                className="h-3.5 w-3.5 rounded-full ring-1 ring-white/25"
+                className="h-3 w-3 rounded-full ring-1 ring-white/25"
                 style={{ background: theme.previewBg }}
               />
               {theme.label}
@@ -84,7 +103,7 @@ export default function OverlayPicker({
       </div>
 
       {customColors.enabled && (
-        <div className="theme-elevated theme-muted flex flex-wrap items-center gap-4 rounded-2xl px-4 py-2.5 text-xs">
+        <div className="theme-elevated theme-muted flex flex-wrap items-center gap-4 rounded-2xl px-4 py-2 text-xs">
           <label className="flex items-center gap-2">
             <span>Nền 1</span>
             <input
@@ -115,31 +134,43 @@ export default function OverlayPicker({
         </div>
       )}
 
-      {/* Recipients selector */}
-      <div className="theme-elevated space-y-2.5 rounded-2xl px-3.5 py-2.5">
+      {/* Recipients selector ("Gửi đến..." — Tất cả / Riêng tư / Chọn bạn) */}
+      <div id="recipients-panel" className="theme-elevated space-y-2.5 rounded-2xl px-3.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="theme-muted flex items-center gap-1.5 text-xs font-medium">
             <Users className="h-3.5 w-3.5 text-amber-400" />
-            Người nhận
+            Gửi đến
           </span>
-          <div className="inline-flex rounded-full p-0.5 text-[11px] font-semibold" style={{ backgroundColor: "rgba(128,128,128,0.16)" }}>
+          <div
+            className="inline-flex rounded-full p-0.5 text-[11px] font-semibold"
+            style={{ backgroundColor: "rgba(128,128,128,0.16)" }}
+          >
             <button
               type="button"
               onClick={() => onRecipientModeChange("all")}
-              className={`rounded-full px-3 py-1 transition ${
+              className={`rounded-full px-2.5 py-1 transition ${
                 recipientMode === "all" ? "theme-accent-btn" : "theme-muted"
               }`}
             >
-              Tất cả bạn bè
+              Tất cả
+            </button>
+            <button
+              type="button"
+              onClick={() => onRecipientModeChange("private")}
+              className={`rounded-full px-2.5 py-1 transition ${
+                recipientMode === "private" ? "theme-accent-btn" : "theme-muted"
+              }`}
+            >
+              Riêng tư
             </button>
             <button
               type="button"
               onClick={() => onRecipientModeChange("selected")}
-              className={`rounded-full px-3 py-1 transition ${
+              className={`rounded-full px-2.5 py-1 transition ${
                 recipientMode === "selected" ? "theme-accent-btn" : "theme-muted"
               }`}
             >
-              Chọn riêng{selectedFriendUids.length > 0 ? ` (${selectedFriendUids.length})` : ""}
+              Chọn bạn{selectedFriendUids.length > 0 ? ` (${selectedFriendUids.length})` : ""}
             </button>
           </div>
         </div>
@@ -182,14 +213,14 @@ export default function OverlayPicker({
                 value={friendName}
                 onChange={(e) => setFriendName(e.target.value)}
                 placeholder="Tên gợi nhớ"
-                className="theme-input w-28 flex-1 rounded-xl px-2.5 py-1.5 text-[11px] outline-none"
+                className="theme-input w-24 flex-1 rounded-xl px-2.5 py-1.5 text-[11px] outline-none"
               />
               <input
                 type="text"
                 value={friendUid}
                 onChange={(e) => setFriendUid(e.target.value)}
                 placeholder="UID bạn bè"
-                className="theme-input w-36 flex-[1.4] rounded-xl px-2.5 py-1.5 text-[11px] outline-none"
+                className="theme-input w-32 flex-[1.4] rounded-xl px-2.5 py-1.5 text-[11px] outline-none"
               />
               <button
                 type="submit"

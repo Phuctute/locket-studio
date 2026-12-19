@@ -92,7 +92,18 @@ export const OVERLAY_THEMES = [
     prefix: "🌤️ ",
     previewBg: "rgba(24, 24, 27, 0.72)",
   },
+  {
+    id: "streak",
+    label: "Chuỗi",
+    type: "streak",
+    colors: ["#FFB800", "#FF512F"],
+    textColor: "#FFFFFF",
+    prefix: "🔥 ",
+    previewBg: "linear-gradient(135deg, #FFB800, #FF512F)",
+  },
 ];
+
+export const QUICK_EMOJIS = ["🔥", "❤️", "🥺", "✨", "☕", "🎉", "🌙", "📸"];
 
 export const getCurrentTimeLabel = () => {
   const now = new Date();
