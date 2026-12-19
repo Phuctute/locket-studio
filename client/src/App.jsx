@@ -3,8 +3,9 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  Clock,
+  Heart,
   Menu,
+  Plus,
   Sparkles,
   Trash2,
   User,
@@ -23,7 +24,7 @@ import { createSmallThumbDataUrl, cropImageToSquareWebp } from "./utils/imageCro
 const USER_STORAGE_KEY = "locket_studio_user";
 const HISTORY_STORAGE_KEY = "locket_studio_history";
 const API_KEY_STORAGE_KEY = "locket_studio_api_key";
-const UI_THEME_STORAGE_KEY = "locket_studio_ui_theme";
+const UI_THEME_STORAGE_KEY = "locket_studio_ui_theme_v21";
 const FRIENDS_STORAGE_KEY = "locket_studio_friends";
 
 const readStorage = (key, fallback) => {
@@ -41,13 +42,16 @@ export default function App() {
   const [savedFriends, setSavedFriends] = useState(() => readStorage(FRIENDS_STORAGE_KEY, []));
   const [selectedFriendUids, setSelectedFriendUids] = useState([]);
   const [recipientMode, setRecipientMode] = useState("all"); // "all" | "private" | "selected"
+  const [friendName, setFriendName] = useState("");
+  const [friendUid, setFriendUid] = useState("");
 
+  // Default to crisp pure-white Light theme matching locket.top/locket
   const [uiTheme, setUiTheme] = useState(() => {
     try {
-      const saved = localStorage.getItem(UI_THEME_STORAGE_KEY) || "dark";
-      return ["dark", "light", "luxury", "valentine"].includes(saved) ? saved : "dark";
+      const saved = localStorage.getItem(UI_THEME_STORAGE_KEY) || "light";
+      return ["light", "dark", "luxury", "valentine"].includes(saved) ? saved : "light";
     } catch {
-      return "dark";
+      return "light";
     }
   });
   const [runtimeMode, setRuntimeMode] = useState("standalone");
@@ -66,6 +70,8 @@ export default function App() {
 
   const [loginOpen, setLoginOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [recipientsOpen, setRecipientsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedMoment, setSelectedMoment] = useState(null);
 
   const [file, setFile] = useState(null);
@@ -116,7 +122,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = setTimeout(() => setToast(null), 3500);
+    const id = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(id);
   }, [toast]);
 
@@ -166,6 +172,7 @@ export default function App() {
     setRecipientMode("all");
     saveUser(null);
     setSelectedMoment(null);
+    setHistoryOpen(false);
     try {
       localStorage.removeItem(API_KEY_STORAGE_KEY);
     } catch {
@@ -209,15 +216,20 @@ export default function App() {
     }
   };
 
-  const handleAddFriend = (friend) => {
-    if (savedFriends.some((f) => f.uid === friend.uid)) {
-      if (!selectedFriendUids.includes(friend.uid)) {
-        setSelectedFriendUids([...selectedFriendUids, friend.uid]);
-      }
-      return;
+  const handleAddFriendSubmit = (e) => {
+    e.preventDefault();
+    const uid = friendUid.trim();
+    if (!uid) return;
+    const friend = { uid, name: friendName.trim() || uid.slice(0, 8) };
+    if (!savedFriends.some((f) => f.uid === uid)) {
+      saveFriends([...savedFriends, friend]);
     }
-    saveFriends([...savedFriends, friend]);
-    setSelectedFriendUids([...selectedFriendUids, friend.uid]);
+    if (!selectedFriendUids.includes(uid)) {
+      setSelectedFriendUids([...selectedFriendUids, uid]);
+    }
+    setRecipientMode("selected");
+    setFriendName("");
+    setFriendUid("");
   };
 
   const handleToggleFriend = (uid) => {
@@ -250,12 +262,12 @@ export default function App() {
     };
   };
 
-  const recipientSummary =
+  const recipientLabel =
     recipientMode === "private"
       ? "Riêng tư"
-      : recipientMode === "selected"
-        ? `${selectedFriendUids.length} bạn`
-        : "Tất cả";
+      : recipientMode === "selected" && selectedFriendUids.length > 0
+        ? `${selectedFriendUids.length} người bạn`
+        : "Tất cả bạn bè";
 
   const handleSend = async () => {
     if (!file) {
@@ -285,14 +297,14 @@ export default function App() {
             filter: filterId,
           });
       const overlay = buildOverlayPayload();
-      const thumb = await createSmallThumbDataUrl(uploadFile, 320);
+      const thumb = await createSmallThumbDataUrl(uploadFile, 360);
 
       const entry = {
         id: crypto.randomUUID(),
         mediaType: isVideo ? "video" : "image",
         caption: caption.trim(),
         themeLabel: customColors.enabled ? "Tùy chỉnh" : activeTheme.label,
-        recipientsLabel: recipientSummary,
+        recipientsLabel: recipientLabel,
         thumb,
         mode: user.isDemo ? "demo" : "live",
         createdAt: new Date().toLocaleTimeString("vi-VN", {
@@ -302,8 +314,8 @@ export default function App() {
       };
 
       if (user.isDemo) {
-        await new Promise((r) => setTimeout(r, 500));
-        persistHistory([entry, ...history].slice(0, 18));
+        await new Promise((r) => setTimeout(r, 450));
+        persistHistory([entry, ...history].slice(0, 24));
         showToast("success", "Đã mô phỏng gửi (chế độ Demo)!");
       } else {
         const res = await uploadMoment({
@@ -314,7 +326,7 @@ export default function App() {
           user,
           mode: runtimeMode,
         });
-        persistHistory([entry, ...history].slice(0, 18));
+        persistHistory([entry, ...history].slice(0, 24));
         showToast("success", res.message || "Đăng thành công lên Locket!");
       }
 
@@ -329,80 +341,77 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Clean 3-Part Header (Avatar/Login • Recipients • Menu) */}
-      <header className="theme-header sticky top-0 z-40 border-b">
-        <div className="mx-auto flex w-full max-w-md items-center justify-between gap-2 px-4 py-3">
-          <button
-            type="button"
-            onClick={() => (user ? saveUser(null) : setLoginOpen(true))}
-            title={user ? "Nhấn để đăng xuất" : "Đăng nhập Locket"}
-            className="theme-elevated flex h-10 items-center gap-2 rounded-full px-3 text-xs font-semibold transition hover:opacity-85"
-          >
-            {user ? (
-              user.isDemo ? (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                  <span className="max-w-[78px] truncate">Demo</span>
-                </>
-              ) : (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  <span className="max-w-[78px] truncate">{user.displayName || user.email}</span>
-                </>
-              )
+      {/* Full-width Borderless Top Header — matches locket.top/locket */}
+      <header className="theme-header flex w-full items-center justify-between px-4 py-3 sm:px-6">
+        <button
+          type="button"
+          onClick={() => (user ? saveUser(null) : setLoginOpen(true))}
+          title={user ? `${user.displayName || user.email} (nhấn để đăng xuất)` : "Đăng nhập Locket"}
+          className="theme-pill flex h-10 w-10 items-center justify-center overflow-hidden rounded-full ring-2 ring-indigo-300/70 transition hover:opacity-85"
+        >
+          {user ? (
+            user.isDemo ? (
+              <Sparkles className="h-4 w-4 text-amber-500" />
             ) : (
-              <>
-                <User className="h-4 w-4 text-amber-400" />
-                <span>Đăng nhập</span>
-              </>
-            )}
-          </button>
+              <span className="font-display text-sm font-bold">
+                {(user.displayName || user.email || "L")[0].toUpperCase()}
+              </span>
+            )
+          ) : (
+            <User className="h-4 w-4 opacity-75" />
+          )}
+        </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              document.getElementById("recipients-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
-            }}
-            className="theme-elevated flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition hover:opacity-85"
-          >
-            <Users className="h-3.5 w-3.5 text-amber-400" />
-            <span>{recipientSummary}</span>
-          </button>
+        <button
+          type="button"
+          onClick={() => setRecipientsOpen(true)}
+          className="theme-pill flex h-10 items-center gap-2 rounded-full px-4 text-sm font-semibold transition hover:opacity-85"
+        >
+          <Users className="h-4 w-4" />
+          <span>{recipientLabel}</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Mở menu"
-            className="theme-elevated flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-85"
-          >
-            <Menu className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          aria-label="Mở menu"
+          className="theme-pill flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-85"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
       </header>
 
-      {/* Single-Column Mobile-First Studio */}
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-5">
-        <main className="space-y-5">
-          <LocketPreview
-            file={file}
-            previewUrl={previewUrl}
-            isVideo={isVideo}
-            caption={caption}
-            theme={activeTheme}
-            customColors={customColors}
-            zoom={zoom}
-            offset={offset}
-            filterId={filterId}
-            sending={sending}
-            onFilterChange={setFilterId}
-            onZoomChange={setZoom}
-            onOffsetChange={setOffset}
-            onSelectFile={handleSelectFile}
-            onClear={handleClearMedia}
-            onSend={handleSend}
-          />
+      {/* Main Centered Camera Studio */}
+      <main className="flex flex-1 flex-col items-center justify-start px-4 pb-6 pt-1">
+        {/* Display Title with Heart O — L♡CKET CAMERA */}
+        <h1 className="font-display mb-5 flex items-center justify-center gap-0.5 text-[28px] font-bold tracking-wide sm:text-[32px]">
+          <span>L</span>
+          <Heart className="h-[22px] w-[22px] translate-y-[1px] stroke-[2.5]" />
+          <span>CKET CAMERA</span>
+        </h1>
 
-          <div className="theme-card rounded-3xl p-4 shadow-xl">
+        <LocketPreview
+          file={file}
+          previewUrl={previewUrl}
+          isVideo={isVideo}
+          caption={caption}
+          theme={activeTheme}
+          customColors={customColors}
+          zoom={zoom}
+          offset={offset}
+          filterId={filterId}
+          sending={sending}
+          onFilterChange={setFilterId}
+          onZoomChange={setZoom}
+          onOffsetChange={setOffset}
+          onSelectFile={handleSelectFile}
+          onClear={handleClearMedia}
+          onSend={handleSend}
+        />
+
+        {/* Caption & Overlay Picker — ONLY shown in Post-Edit mode */}
+        {previewUrl ? (
+          <div className="mt-5 w-full">
             <OverlayPicker
               caption={caption}
               onCaptionChange={setCaption}
@@ -410,89 +419,205 @@ export default function App() {
               onSelectTheme={handleSelectTheme}
               customColors={customColors}
               onCustomColorsChange={setCustomColors}
-              recipientMode={recipientMode}
-              onRecipientModeChange={setRecipientMode}
-              savedFriends={savedFriends}
-              selectedFriendUids={selectedFriendUids}
-              onToggleFriend={handleToggleFriend}
-              onAddFriend={handleAddFriend}
-              onRemoveFriend={handleRemoveFriend}
             />
           </div>
-        </main>
+        ) : (
+          /* Bottom "Lịch sử ⌄" trigger — matches locket.top/locket */
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="mt-5 flex flex-col items-center gap-0.5 text-sm font-semibold transition hover:opacity-70"
+          >
+            <span>Lịch sử{history.length > 0 ? ` (${history.length})` : ""}</span>
+            <ChevronDown className="h-5 w-5" />
+          </button>
+        )}
+      </main>
 
-        {/* 3-Column History Grid */}
-        {history.length > 0 && (
-          <section className="mt-7">
-            <div className="mb-3 flex items-center justify-between px-1">
-              <h2 className="theme-muted flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
-                <Clock className="h-3.5 w-3.5" />
-                Lịch sử ({history.length})
-                <ChevronDown className="h-3.5 w-3.5" />
-              </h2>
+      {/* Recipients Bottom Sheet ("Gửi đến...") */}
+      {recipientsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setRecipientsOpen(false)}
+        >
+          <div
+            className="theme-card w-full max-w-md rounded-t-[28px] p-5 shadow-2xl sm:rounded-[28px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold">Gửi đến...</h2>
               <button
                 type="button"
-                onClick={() => persistHistory([])}
-                className="theme-muted flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] hover:opacity-80"
+                onClick={() => setRecipientsOpen(false)}
+                className="theme-pill rounded-full p-2"
               >
-                <Trash2 className="h-3 w-3" />
-                Xoá
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {history.map((item) => (
+            <div className="mb-4 grid grid-cols-3 gap-2 text-xs font-semibold">
+              {[
+                { id: "all", label: "Tất cả" },
+                { id: "private", label: "Riêng tư" },
+                { id: "selected", label: `Chọn bạn` },
+              ].map((opt) => (
                 <button
-                  key={item.id}
+                  key={opt.id}
                   type="button"
-                  onClick={() => setSelectedMoment(item)}
-                  className="theme-elevated group relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
+                  onClick={() => setRecipientMode(opt.id)}
+                  className={`rounded-2xl py-2.5 transition ${
+                    recipientMode === opt.id ? "theme-accent-btn" : "theme-pill theme-muted"
+                  }`}
                 >
-                  {item.thumb ? (
-                    <img src={item.thumb} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-black/25">
-                      <Video className="h-6 w-6 opacity-70" />
-                    </div>
-                  )}
-                  <span
-                    className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${
-                      item.mode === "demo" ? "bg-amber-400" : "bg-emerald-400"
-                    }`}
-                  />
+                  {opt.label}
                 </button>
               ))}
             </div>
-          </section>
-        )}
-      </div>
+
+            {recipientMode === "selected" && (
+              <div className="space-y-3 border-t pt-3" style={{ borderColor: "var(--border-color)" }}>
+                {savedFriends.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedFriends.map((f) => {
+                      const active = selectedFriendUids.includes(f.uid);
+                      return (
+                        <span
+                          key={f.uid}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+                            active ? "theme-accent-btn" : "theme-pill"
+                          }`}
+                        >
+                          <button type="button" onClick={() => handleToggleFriend(f.uid)}>
+                            {f.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveFriend(f.uid)}
+                            className="opacity-70 hover:opacity-100"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="theme-muted text-xs">Chưa có bạn nào. Thêm tên & UID bên dưới:</p>
+                )}
+
+                <form onSubmit={handleAddFriendSubmit} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={friendName}
+                    onChange={(e) => setFriendName(e.target.value)}
+                    placeholder="Tên"
+                    className="theme-input w-24 rounded-xl px-3 py-2 text-xs outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={friendUid}
+                    onChange={(e) => setFriendUid(e.target.value)}
+                    placeholder="UID bạn bè"
+                    className="theme-input flex-1 rounded-xl px-3 py-2 text-xs outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="theme-accent-btn inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen History Overlay Sheet (3-column grid) */}
+      {historyOpen && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col overflow-y-auto"
+          style={{ backgroundColor: "var(--bg-page)" }}
+        >
+          <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-4">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-display text-xl font-bold">Lịch sử</h2>
+              <div className="flex items-center gap-2">
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => persistHistory([])}
+                    className="rounded-full bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/25"
+                  >
+                    Xoá cache
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  className="theme-pill rounded-full p-2"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            {history.length === 0 ? (
+              <div className="theme-muted flex flex-1 flex-col items-center justify-center gap-2 text-center text-sm">
+                <p>Chưa có ảnh hoặc video nào được đăng.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {history.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedMoment(item)}
+                    className="theme-pill relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
+                  >
+                    {item.thumb ? (
+                      <img src={item.thumb} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <Video className="h-6 w-6 opacity-60" />
+                      </div>
+                    )}
+                    <span
+                      className={`absolute right-1.5 top-1.5 h-2 w-2 rounded-full ${
+                        item.mode === "demo" ? "bg-amber-400" : "bg-emerald-400"
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Moment Detail Modal */}
       {selectedMoment && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           onClick={() => setSelectedMoment(null)}
         >
           <div
-            className="theme-card relative w-full max-w-sm rounded-[32px] p-4 shadow-2xl"
+            className="theme-card relative w-full max-w-sm rounded-[36px] p-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               onClick={() => setSelectedMoment(null)}
               aria-label="Đóng"
-              className="absolute right-6 top-6 z-10 rounded-full bg-black/55 p-2 text-white backdrop-blur-md hover:bg-black/75"
+              className="absolute right-6 top-6 z-10 rounded-full bg-black/50 p-2 text-white backdrop-blur-md hover:bg-black/75"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="relative aspect-square w-full overflow-hidden rounded-[26px] bg-black/30">
+            <div className="relative aspect-square w-full overflow-hidden rounded-[28px] bg-black/20">
               {selectedMoment.thumb ? (
-                <img
-                  src={selectedMoment.thumb}
-                  alt=""
-                  className="h-full w-full object-cover"
-                />
+                <img src={selectedMoment.thumb} alt="" className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full w-full items-center justify-center">
                   <Video className="h-12 w-12 opacity-60" />
@@ -500,7 +625,7 @@ export default function App() {
               )}
               {selectedMoment.caption && (
                 <div className="absolute inset-x-4 bottom-4 flex justify-center">
-                  <div className="rounded-full bg-black/60 px-4 py-1.5 text-center text-xs font-semibold text-white backdrop-blur-md">
+                  <div className="rounded-full bg-black/55 px-4 py-1.5 text-center text-xs font-semibold text-white backdrop-blur-md">
                     {selectedMoment.caption}
                   </div>
                 </div>
@@ -509,13 +634,13 @@ export default function App() {
 
             <div className="mt-3 flex items-center justify-between px-1 text-xs">
               <div className="theme-muted flex items-center gap-1.5">
-                <span className="font-semibold text-amber-400">
+                <span className="font-semibold text-amber-500">
                   {selectedMoment.mode === "demo" ? "Demo" : "Live"}
                 </span>
-                <span>•</span>
+                <span>·</span>
                 <span>{selectedMoment.createdAt}</span>
-                <span>•</span>
-                <span>{selectedMoment.recipientsLabel || "Tất cả"}</span>
+                <span>·</span>
+                <span>{selectedMoment.recipientsLabel || "Tất cả bạn bè"}</span>
               </div>
               <button
                 type="button"
@@ -524,7 +649,7 @@ export default function App() {
                   setSelectedMoment(null);
                 }}
                 aria-label="Xoá khoảnh khắc"
-                className="rounded-full p-2 text-red-400 transition hover:bg-red-500/15"
+                className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -536,16 +661,16 @@ export default function App() {
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
+          className={`fixed bottom-5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
             toast.type === "success"
-              ? "border-emerald-500/40 bg-emerald-950/90 text-emerald-200"
-              : "border-red-500/40 bg-red-950/90 text-red-200"
+              ? "bg-emerald-600 text-white"
+              : "bg-rose-600 text-white"
           }`}
         >
           {toast.type === "success" ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4" />
           ) : (
-            <AlertCircle className="h-4 w-4 text-red-400" />
+            <AlertCircle className="h-4 w-4" />
           )}
           {toast.message}
         </div>

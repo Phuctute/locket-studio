@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Send,
   X,
+  Zap,
 } from "lucide-react";
 import { buildOverlayStyle } from "../constants/themes.js";
 import { PHOTO_FILTERS, getFilterCss } from "../utils/imageCrop.js";
@@ -40,6 +41,7 @@ export default function LocketPreview({
 
   const [cameraActive, setCameraActive] = useState(false);
   const [facingMode, setFacingMode] = useState("user");
+  const [flashOn, setFlashOn] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
@@ -174,7 +176,7 @@ export default function LocketPreview({
       startY: e.clientY,
       originX: offset.x,
       originY: offset.y,
-      size: e.currentTarget.getBoundingClientRect().width || 360,
+      size: e.currentTarget.getBoundingClientRect().width || 380,
     };
   };
 
@@ -197,7 +199,7 @@ export default function LocketPreview({
   const filterCss = getFilterCss(filterId);
 
   return (
-    <div className="flex flex-col items-center gap-4">
+    <div className="flex flex-col items-center gap-6">
       <input
         ref={inputRef}
         type="file"
@@ -213,7 +215,7 @@ export default function LocketPreview({
         }}
       />
 
-      {/* 1:1 Squircle Viewfinder */}
+      {/* 1:1 Squircle Viewfinder — matches locket.top/locket */}
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -221,13 +223,38 @@ export default function LocketPreview({
         }}
         onDragLeave={() => setIsDraggingOver(false)}
         onDrop={handleDrop}
-        className={`relative aspect-square w-full max-w-[360px] overflow-hidden rounded-[42px] border transition ${
-          isDraggingOver
-            ? "border-amber-400 bg-amber-500/10 ring-4 ring-amber-400/20"
-            : "bg-[#121216]"
-        } shadow-[0_24px_70px_rgba(0,0,0,0.42)]`}
-        style={{ borderColor: isDraggingOver ? undefined : "var(--border-color)" }}
+        className={`relative aspect-square w-[min(88vw,380px)] overflow-hidden rounded-[52px] bg-[#1c1c20] transition ${
+          isDraggingOver ? "ring-4 ring-amber-400/70" : ""
+        }`}
       >
+        {/* Flash button top-left */}
+        {!isVideo && (
+          <button
+            type="button"
+            onClick={() => setFlashOn((v) => !v)}
+            aria-label="Đèn flash"
+            title={flashOn ? "Đang bật flash" : "Bật flash"}
+            className={`absolute left-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur-md transition ${
+              flashOn ? "bg-amber-400 text-zinc-950" : "bg-black/35 text-white hover:bg-black/50"
+            }`}
+          >
+            <Zap className={`h-4 w-4 ${flashOn ? "fill-zinc-950" : "fill-white"}`} />
+          </button>
+        )}
+
+        {/* Zoom pill top-right */}
+        {!isVideo && (
+          <button
+            type="button"
+            onClick={handleCycleZoom}
+            aria-label="Mức zoom"
+            title="Đổi mức zoom (1x / 1.5x / 2x)"
+            className="absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-black/35 text-xs font-bold text-white backdrop-blur-md transition hover:bg-black/50"
+          >
+            {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
+          </button>
+        )}
+
         {previewUrl ? (
           <>
             {isVideo ? (
@@ -255,20 +282,10 @@ export default function LocketPreview({
             )}
 
             {!isVideo && (
-              <>
-                <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-1 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-medium text-zinc-100 backdrop-blur-md">
-                  <Move className="h-3 w-3" />
-                  Kéo để căn
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCycleZoom}
-                  title="Đổi mức zoom"
-                  className="absolute right-4 top-4 z-10 rounded-full bg-black/50 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md transition hover:bg-black/75"
-                >
-                  {zoom.toFixed(zoom % 1 === 0 ? 0 : 1)}x
-                </button>
-              </>
+              <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-1 text-[10px] font-medium text-white/90 backdrop-blur-md">
+                <Move className="h-3 w-3" />
+                Kéo để căn
+              </div>
             )}
 
             {displayText && (
@@ -286,7 +303,7 @@ export default function LocketPreview({
           <div className="relative h-full w-full bg-black">
             {cameraError ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-zinc-300">
-                <Camera className="h-8 w-8 text-amber-400" />
+                <Camera className="h-8 w-8 text-white/70" />
                 <p>{cameraError}</p>
               </div>
             ) : (
@@ -296,41 +313,27 @@ export default function LocketPreview({
                 playsInline
                 muted
                 className="h-full w-full object-cover"
-                style={{ transform: facingMode === "user" ? "scaleX(-1)" : "none" }}
+                style={{
+                  transform: `${facingMode === "user" ? "scaleX(-1) " : ""}scale(${zoom})`,
+                }}
               />
             )}
-            <button
-              type="button"
-              onClick={() => {
-                stopCamera();
-                setCameraActive(false);
-              }}
-              aria-label="Tắt camera"
-              className="absolute right-4 top-4 rounded-full bg-black/50 p-2 text-white backdrop-blur-md hover:bg-black/75"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </div>
         ) : (
           <button
             type="button"
-            onClick={() => inputRef.current?.click()}
-            className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center transition hover:bg-white/[0.03]"
+            onClick={() => setCameraActive(true)}
+            className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center text-white/75 transition hover:text-white"
           >
-            <div className="flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-[#FFB800]/20 to-[#FF8A00]/20 ring-1 ring-amber-400/30">
-              <ImagePlus className="h-8 w-8 text-amber-400" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white">Chọn ảnh / video hoặc mở Camera</p>
-              <p className="mt-1 text-xs text-zinc-400">Hỗ trợ ảnh vuông & video tối đa 10MB</p>
-            </div>
+            <Camera className="h-12 w-12 opacity-65" />
+            <span className="text-xs font-medium opacity-80">Nhấn để mở Camera</span>
           </button>
         )}
       </div>
 
-      {/* File size + quick filter strip when media selected */}
+      {/* File size & filters — only in Post-Edit */}
       {previewUrl && file && (
-        <div className="flex w-full max-w-[360px] flex-col items-center gap-2">
+        <div className="-mt-3 flex w-[min(88vw,380px)] flex-col items-center gap-2">
           <p className="theme-muted text-[11px] font-medium">
             Dung lượng {isVideo ? "video" : "ảnh"}: <span className="font-semibold">{formatMb(file.size)}</span>
           </p>
@@ -344,7 +347,7 @@ export default function LocketPreview({
                     type="button"
                     onClick={() => onFilterChange(f.id)}
                     className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                      active ? "theme-accent-btn shadow-sm" : "theme-elevated theme-muted hover:opacity-85"
+                      active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
                     }`}
                   >
                     {f.label}
@@ -356,8 +359,8 @@ export default function LocketPreview({
         </div>
       )}
 
-      {/* Authentic Locket 3-Button Bar */}
-      <div className="flex w-full max-w-[300px] items-center justify-between px-2">
+      {/* Minimalist 3-Button Bar — exact locket.top/locket style */}
+      <div className="flex w-full max-w-[260px] items-center justify-between">
         {previewUrl ? (
           <>
             <button
@@ -366,9 +369,9 @@ export default function LocketPreview({
               disabled={sending}
               aria-label="Huỷ"
               title="Huỷ / Chọn lại"
-              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80 disabled:opacity-40"
+              className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70 disabled:opacity-40"
             >
-              <X className="h-5 w-5" />
+              <X className="h-7 w-7 stroke-[2]" />
             </button>
 
             <button
@@ -377,9 +380,22 @@ export default function LocketPreview({
               disabled={sending}
               aria-label="Gửi lên Locket"
               title="Gửi lên Locket"
-              className="theme-accent-btn flex h-[72px] w-[72px] items-center justify-center rounded-full shadow-xl transition hover:brightness-110 active:scale-95 disabled:opacity-60"
+              className="flex h-[76px] w-[76px] items-center justify-center rounded-full border-[3.5px] p-1.5 transition active:scale-95 disabled:opacity-60"
+              style={{ borderColor: "var(--shutter-ring)" }}
             >
-              {sending ? <Loader2 className="h-7 w-7 animate-spin" /> : <Send className="h-7 w-7" />}
+              <span
+                className="flex h-full w-full items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: "var(--shutter-inner)",
+                  color: "var(--bg-page)",
+                }}
+              >
+                {sending ? (
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                ) : (
+                  <Send className="h-6 w-6" />
+                )}
+              </span>
             </button>
 
             <button
@@ -388,9 +404,9 @@ export default function LocketPreview({
               disabled={sending}
               aria-label="Đổi ảnh"
               title="Đổi ảnh / video"
-              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80 disabled:opacity-40"
+              className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70 disabled:opacity-40"
             >
-              <ImagePlus className="h-5 w-5" />
+              <ImagePlus className="h-7 w-7 stroke-[1.9]" />
             </button>
           </>
         ) : (
@@ -399,10 +415,10 @@ export default function LocketPreview({
               type="button"
               onClick={() => inputRef.current?.click()}
               aria-label="Thư viện"
-              title="Chọn từ thư viện"
-              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80"
+              title="Chọn ảnh / video từ thư viện"
+              className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70"
             >
-              <ImagePlus className="h-5 w-5" />
+              <ImagePlus className="h-7 w-7 stroke-[1.9]" />
             </button>
 
             <button
@@ -410,11 +426,13 @@ export default function LocketPreview({
               onClick={handleShutterClick}
               aria-label={cameraActive ? "Chụp ảnh" : "Mở camera"}
               title={cameraActive ? "Chụp ảnh" : "Mở camera"}
-              className="flex h-[72px] w-[72px] items-center justify-center rounded-full border-4 border-amber-400 bg-transparent p-1.5 shadow-xl transition active:scale-95"
+              className="flex h-[76px] w-[76px] items-center justify-center rounded-full border-[3.5px] p-1.5 transition active:scale-95"
+              style={{ borderColor: "var(--shutter-ring)" }}
             >
-              <span className="flex h-full w-full items-center justify-center rounded-full bg-gradient-to-br from-[#FFB800] to-[#FF8A00] text-zinc-950">
-                {!cameraActive && <Camera className="h-6 w-6" />}
-              </span>
+              <span
+                className="h-full w-full rounded-full"
+                style={{ backgroundColor: "var(--shutter-inner)" }}
+              />
             </button>
 
             <button
@@ -422,9 +440,9 @@ export default function LocketPreview({
               onClick={handleFlipOrOpenCamera}
               aria-label="Lật camera"
               title="Lật camera trước / sau"
-              className="theme-elevated flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-80"
+              className="flex h-12 w-12 items-center justify-center rounded-full transition hover:opacity-70"
             >
-              <RefreshCw className="h-5 w-5" />
+              <RefreshCw className="h-7 w-7 stroke-[1.9]" />
             </button>
           </>
         )}
