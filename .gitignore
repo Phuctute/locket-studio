@@ -1,5 +1,7 @@
 node_modules/
 client/dist/
 server/.env
+client/.env
+client/.env.local
 *.log
 .DS_Store
