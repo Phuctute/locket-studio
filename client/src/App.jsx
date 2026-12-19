@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  Eye,
   Home,
   Loader2,
   Lock,
@@ -12,6 +13,7 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
+  Send,
   Sparkles,
   Trash2,
   User,
@@ -27,12 +29,18 @@ import OverlayPicker from "./components/OverlayPicker.jsx";
 import StreakCalendarView from "./components/StreakCalendarView.jsx";
 import { OVERLAY_THEMES, getCurrentTimeLabel } from "./constants/themes.js";
 import {
+  commentOnMoment,
+  deleteChatMessage,
   deleteMoment,
   detectRuntime,
   fetchConversations,
   fetchFriends,
   fetchMessages,
   fetchMoments,
+  fetchMomentViews,
+  markConversationRead,
+  reactToChatMessage,
+  reactToMoment,
   refreshSession,
   sendChatMessage,
   uploadMoment,
@@ -99,18 +107,26 @@ export default function App() {
   const [liveMoments, setLiveMoments] = useState([]);
   const [momentsLoading, setMomentsLoading] = useState(false);
   const [momentsPageToken, setMomentsPageToken] = useState(null);
+  const [myMoments, setMyMoments] = useState([]);
+  const [myMomentsLoading, setMyMomentsLoading] = useState(false);
+  const [myMomentsPageToken, setMyMomentsPageToken] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState("all"); // "all" | "mine"
   const [conversations, setConversations] = useState([]);
   const [conversationsLoading, setConversationsLoading] = useState(false);
   const [activeConv, setActiveConv] = useState(null);
   const [chatMessages, setChatMessages] = useState([]);
   const [chatMessagesLoading, setChatMessagesLoading] = useState(false);
   const [selectedMoment, setSelectedMoment] = useState(null);
+  const [momentViews, setMomentViews] = useState(null);
+  const [momentViewsLoading, setMomentViewsLoading] = useState(false);
+  const [momentComment, setMomentComment] = useState("");
+  const [momentCommentSending, setMomentCommentSending] = useState(false);
   const isLiveBackend = Boolean(user && !user.isDemo && runtimeMode === "backend");
 
   const [file, setFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [caption, setCaption] = useState("");
-  const [themeId, setThemeId] = useState("gold");
+  const [themeId, setThemeId] = useState("standard");
   const [filterId, setFilterId] = useState("none");
   const [customColors, setCustomColors] = useState({
     enabled: false,
@@ -170,6 +186,8 @@ export default function App() {
       localStorage.removeItem(USER_STORAGE_KEY);
       setLiveMoments([]);
       setMomentsPageToken(null);
+      setMyMoments([]);
+      setMyMomentsPageToken(null);
       setConversations([]);
       setActiveConv(null);
       setChatMessages([]);
@@ -269,6 +287,36 @@ export default function App() {
     }
   };
 
+  const loadMyMoments = async ({ append = false, targetUser = user } = {}) => {
+    if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
+    setMyMomentsLoading(true);
+    try {
+      const data = await withAuthRetry(
+        (u) =>
+          fetchMoments(
+            u,
+            {
+              limit: 24,
+              pageToken: append ? myMomentsPageToken : null,
+              filteredByUserId: targetUser.localId,
+            },
+            { mode: runtimeMode }
+          ),
+        targetUser
+      );
+      setMyMoments((prev) => {
+        if (!append) return data.moments || [];
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...(data.moments || []).filter((m) => !seen.has(m.id))];
+      });
+      setMyMomentsPageToken(data.nextPageToken || null);
+    } catch (err) {
+      showToast("error", err.message || "Không thể tải chuỗi của bạn.");
+    } finally {
+      setMyMomentsLoading(false);
+    }
+  };
+
   const loadConversations = async (targetUser = user) => {
     if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
     setConversationsLoading(true);
@@ -285,15 +333,13 @@ export default function App() {
     }
   };
 
-  const handleSelectConv = async (conv) => {
-    setActiveConv(conv);
-    setChatMessages([]);
+  const loadMessagesForConv = async (conv) => {
     setChatMessagesLoading(true);
     try {
       const msgs = await withAuthRetry((u) =>
         fetchMessages(
           u,
-          { conversationId: conv.id, otherUserId: conv.peer?.uid },
+          { conversationId: conv.id || null, otherUserId: conv.peer?.uid },
           { mode: runtimeMode }
         )
       );
@@ -303,6 +349,41 @@ export default function App() {
     } finally {
       setChatMessagesLoading(false);
     }
+  };
+
+  const handleSelectConv = async (conv) => {
+    setActiveConv(conv);
+    setChatMessages([]);
+    await loadMessagesForConv(conv);
+    if (conv.isRead === false && isLiveBackend) {
+      markConversationRead(
+        user,
+        { conversationId: conv.id || null, otherUserId: conv.peer?.uid },
+        { mode: runtimeMode }
+      ).catch(() => {});
+      setConversations((prev) =>
+        prev.map((c) => (c.id === conv.id ? { ...c, isRead: true, unreadCount: 0 } : c))
+      );
+    }
+  };
+
+  const handleStartChatWithFriend = async (friend) => {
+    const existing = conversations.find((c) => c.peer?.uid === friend.uid);
+    if (existing) {
+      await handleSelectConv(existing);
+      return;
+    }
+    const tempConv = {
+      id: "",
+      peer: friend,
+      unreadCount: 0,
+      isRead: true,
+      latestText: "",
+      latestTimestamp: "",
+    };
+    setActiveConv(tempConv);
+    setChatMessages([]);
+    await loadMessagesForConv(tempConv);
   };
 
   const handleSendChatMessage = async (receiverUid, text) => {
@@ -317,26 +398,132 @@ export default function App() {
         timestamp: new Date().toISOString(),
       };
       setChatMessages((prev) => [...prev, sent]);
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.peer?.uid === receiverUid
-            ? { ...c, latestText: text, latestTimestamp: sent.timestamp, isRead: true }
-            : c
-        )
-      );
+      if (sent.conversationId && activeConv && !activeConv.id) {
+        setActiveConv((prev) => (prev ? { ...prev, id: sent.conversationId } : prev));
+      }
+      setConversations((prev) => {
+        const idx = prev.findIndex((c) => c.peer?.uid === receiverUid);
+        if (idx >= 0) {
+          return prev.map((c) =>
+            c.peer?.uid === receiverUid
+              ? { ...c, latestText: text, latestTimestamp: sent.timestamp, isRead: true }
+              : c
+          );
+        }
+        return [
+          {
+            id: sent.conversationId || `temp-${receiverUid}`,
+            peer: activeConv?.peer || { uid: receiverUid, name: "Bạn bè", avatar: "" },
+            unreadCount: 0,
+            isRead: true,
+            latestText: text,
+            latestTimestamp: sent.timestamp,
+          },
+          ...prev,
+        ];
+      });
     } catch (err) {
       showToast("error", err.message || "Không thể gửi tin nhắn.");
+    }
+  };
+
+  const handleDeleteChatMessage = async (conversationId, messageId) => {
+    try {
+      await withAuthRetry((u) =>
+        deleteChatMessage(u, { conversationId, messageId }, { mode: runtimeMode })
+      );
+      setChatMessages((prev) => prev.filter((m) => m.id !== messageId));
+      showToast("success", "Đã thu hồi tin nhắn!");
+    } catch (err) {
+      showToast("error", err.message || "Không thể thu hồi tin nhắn.");
+    }
+  };
+
+  const handleReactChatMessage = async (conversationId, messageId, emoji) => {
+    try {
+      await withAuthRetry((u) =>
+        reactToChatMessage(u, { conversationId, messageId, emoji }, { mode: runtimeMode })
+      );
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, reaction: emoji } : m))
+      );
+    } catch (err) {
+      showToast("error", err.message || "Không thể thả cảm xúc.");
     }
   };
 
   const handleTabChange = (tab) => {
     setActiveTab(tab);
     if (tab !== "chat") setActiveConv(null);
-    if (tab === "calendar" && isLiveBackend && liveMoments.length === 0) {
-      loadMoments({ append: false });
+    if (tab === "calendar" && isLiveBackend && myMoments.length === 0) {
+      loadMyMoments({ append: false });
     }
     if (tab === "chat" && isLiveBackend && conversations.length === 0) {
       loadConversations();
+    }
+  };
+
+  const handleOpenMoment = async (moment) => {
+    setSelectedMoment(moment);
+    setMomentViews(null);
+    setMomentComment("");
+    if (moment?.source === "locket" && isLiveBackend) {
+      setMomentViewsLoading(true);
+      try {
+        const data = await withAuthRetry((u) =>
+          fetchMomentViews(u, moment.id, { mode: runtimeMode })
+        );
+        setMomentViews(data);
+      } catch {
+        setMomentViews(null);
+      } finally {
+        setMomentViewsLoading(false);
+      }
+    }
+  };
+
+  const handleReactMoment = async (moment, emoji) => {
+    try {
+      await withAuthRetry((u) => reactToMoment(u, moment.id, emoji, { mode: runtimeMode }));
+      showToast("success", `Đã thả ${emoji}!`);
+      setMomentViews((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          reactions: [
+            ...(prev.reactions || []),
+            { emoji, name: user?.displayName || "Bạn", uid: user?.localId || "", avatar: user?.profilePicture || "" },
+          ],
+        };
+      });
+    } catch (err) {
+      showToast("error", err.message || "Không thể thả cảm xúc.");
+    }
+  };
+
+  const handleCommentMoment = async (e) => {
+    e.preventDefault();
+    const text = momentComment.trim();
+    if (!text || !selectedMoment || momentCommentSending) return;
+    setMomentCommentSending(true);
+    try {
+      await withAuthRetry((u) =>
+        commentOnMoment(
+          u,
+          {
+            momentUid: selectedMoment.id,
+            receiverUid: selectedMoment.userId || user?.localId,
+            text,
+          },
+          { mode: runtimeMode }
+        )
+      );
+      setMomentComment("");
+      showToast("success", "Đã gửi bình luận!");
+    } catch (err) {
+      showToast("error", err.message || "Không thể gửi bình luận.");
+    } finally {
+      setMomentCommentSending(false);
     }
   };
 
@@ -358,6 +545,7 @@ export default function App() {
     setHistoryOpen(true);
     if (isLiveBackend) {
       loadMoments({ append: false });
+      if (myMoments.length === 0) loadMyMoments({ append: false });
     }
   };
 
@@ -366,6 +554,7 @@ export default function App() {
       try {
         await withAuthRetry((u) => deleteMoment(u, moment.id, { mode: runtimeMode }));
         setLiveMoments((prev) => prev.filter((m) => m.id !== moment.id));
+        setMyMoments((prev) => prev.filter((m) => m.id !== moment.id));
         setSelectedMoment(null);
         showToast("success", "Đã xoá khoảnh khắc trên Locket!");
       } catch (err) {
@@ -547,12 +736,14 @@ export default function App() {
 
       const entry = {
         id: crypto.randomUUID(),
+        userId: user.localId,
         mediaType: isVideo ? "video" : "image",
         caption: caption.trim(),
         themeLabel: customColors.enabled ? "Tùy chỉnh" : activeTheme.label,
         recipientsLabel: recipientLabel,
         thumb,
         mode: user.isDemo ? "demo" : "live",
+        date: new Date().toISOString(),
         createdAt: new Date().toLocaleTimeString("vi-VN", {
           hour: "2-digit",
           minute: "2-digit",
@@ -586,6 +777,7 @@ export default function App() {
         persistHistory([createdEntry, ...history].slice(0, 24));
         if (runtimeMode === "backend") {
           setLiveMoments((prev) => [createdEntry, ...prev]);
+          setMyMoments((prev) => [createdEntry, ...prev]);
         }
         showToast("success", res.message || "Đăng thành công lên Locket!");
       }
@@ -669,24 +861,31 @@ export default function App() {
       {activeTab === "calendar" ? (
         <StreakCalendarView
           user={user}
-          moments={isLiveBackend ? liveMoments : history}
-          loading={momentsLoading}
-          onRefresh={() => loadMoments({ append: false })}
-          onSelectMoment={setSelectedMoment}
+          moments={isLiveBackend ? myMoments : history}
+          loading={myMomentsLoading}
+          hasMore={Boolean(isLiveBackend && myMomentsPageToken)}
+          onLoadMore={() => loadMyMoments({ append: true })}
+          onRefresh={() => loadMyMoments({ append: false })}
+          onSelectMoment={handleOpenMoment}
           onOpenLogin={() => setLoginOpen(true)}
         />
       ) : activeTab === "chat" ? (
         <ChatView
           user={user}
+          friends={savedFriends}
           conversations={conversations}
           activeConv={activeConv}
           messages={chatMessages}
           loading={conversationsLoading}
           messagesLoading={chatMessagesLoading}
           onRefresh={() => loadConversations()}
+          onRefreshMessages={loadMessagesForConv}
           onSelectConv={handleSelectConv}
+          onStartChatWithFriend={handleStartChatWithFriend}
           onBack={() => setActiveConv(null)}
           onSendMessage={handleSendChatMessage}
+          onDeleteMessage={handleDeleteChatMessage}
+          onReactMessage={handleReactChatMessage}
           onOpenLogin={() => setLoginOpen(true)}
         />
       ) : (
@@ -828,6 +1027,19 @@ export default function App() {
                     </button>
                   );
                 })}
+
+                <button
+                  type="button"
+                  onClick={handleOpenRecipients}
+                  className="flex shrink-0 flex-col items-center gap-1.5"
+                >
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-zinc-300/80 p-0.5 transition hover:opacity-80">
+                    <span className="theme-pill flex h-full w-full items-center justify-center rounded-full">
+                      <Plus className="h-5 w-5 opacity-75" />
+                    </span>
+                  </span>
+                  <span className="max-w-[60px] truncate text-[11px] font-medium">Khác</span>
+                </button>
               </div>
 
               <p className="theme-muted pr-1 text-right text-[11px]">© Locket Tuco</p>
@@ -1062,9 +1274,37 @@ export default function App() {
               </div>
             </div>
 
+            {isLiveBackend && (
+              <div className="mb-3 grid grid-cols-2 gap-2 text-xs font-semibold">
+                {[
+                  { id: "all", label: "Tất cả" },
+                  { id: "mine", label: "Của tôi" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setHistoryFilter(opt.id);
+                      if (opt.id === "mine" && myMoments.length === 0) {
+                        loadMyMoments({ append: false });
+                      }
+                    }}
+                    className={`rounded-2xl py-2 transition ${
+                      historyFilter === opt.id ? "theme-accent-btn" : "theme-pill theme-muted"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {(() => {
-              const items = isLiveBackend ? liveMoments : history;
-              if (momentsLoading && items.length === 0) {
+              const isMine = isLiveBackend && historyFilter === "mine";
+              const items = isLiveBackend ? (isMine ? myMoments : liveMoments) : history;
+              const isLoading = isMine ? myMomentsLoading : momentsLoading;
+              const nextToken = isMine ? myMomentsPageToken : momentsPageToken;
+              if (isLoading && items.length === 0) {
                 return (
                   <div className="theme-muted flex flex-1 flex-col items-center justify-center gap-2 text-sm">
                     <Loader2 className="h-6 w-6 animate-spin" />
@@ -1086,7 +1326,7 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setSelectedMoment(item)}
+                        onClick={() => handleOpenMoment(item)}
                         className="theme-pill relative aspect-square overflow-hidden rounded-2xl transition hover:opacity-90"
                       >
                         {item.thumb ? (
@@ -1109,14 +1349,18 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  {isLiveBackend && momentsPageToken && (
+                  {isLiveBackend && nextToken && (
                     <button
                       type="button"
-                      onClick={() => loadMoments({ append: true })}
-                      disabled={momentsLoading}
+                      onClick={() =>
+                        isMine
+                          ? loadMyMoments({ append: true })
+                          : loadMoments({ append: true })
+                      }
+                      disabled={isLoading}
                       className="theme-pill mx-auto mt-4 rounded-full px-5 py-2 text-xs font-semibold transition hover:opacity-85 disabled:opacity-50"
                     >
-                      {momentsLoading ? "Đang tải..." : "Tải thêm"}
+                      {isLoading ? "Đang tải..." : "Tải thêm"}
                     </button>
                   )}
                 </>
@@ -1182,19 +1426,107 @@ export default function App() {
                 </span>
                 <span>·</span>
                 <span>{selectedMoment.createdAt}</span>
-                <span>·</span>
-                <span>{selectedMoment.recipientsLabel || "Tất cả bạn bè"}</span>
+                {momentViews && (
+                  <>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Eye className="h-3 w-3" />
+                      {momentViews.count}
+                    </span>
+                  </>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => handleDeleteMoment(selectedMoment)}
-                aria-label="Xoá khoảnh khắc"
-                title={selectedMoment.source === "locket" ? "Xoá trên Locket" : "Xoá khỏi lịch sử"}
-                className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1">
+                {(selectedMoment.videoUrl || selectedMoment.imageUrl || selectedMoment.thumb) && (
+                  <a
+                    href={selectedMoment.videoUrl || selectedMoment.imageUrl || selectedMoment.thumb}
+                    download={`locket-tuco-${selectedMoment.id}.${selectedMoment.videoUrl ? "mp4" : "webp"}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Tải về"
+                    title="Tải về"
+                    className="rounded-full p-2 transition hover:bg-black/10"
+                  >
+                    <Download className="h-4 w-4" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMoment(selectedMoment)}
+                  aria-label="Xoá khoảnh khắc"
+                  title={selectedMoment.source === "locket" ? "Xoá trên Locket" : "Xoá khỏi lịch sử"}
+                  className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+
+            {/* Live Reactions & Comment Bar */}
+            {selectedMoment.source === "locket" && isLiveBackend && (
+              <div className="mt-2 space-y-2 border-t pt-2.5" style={{ borderColor: "var(--border-color)" }}>
+                {momentViewsLoading ? (
+                  <p className="theme-muted text-center text-[11px]">Đang tải lượt xem & cảm xúc...</p>
+                ) : (
+                  momentViews &&
+                  (momentViews.reactions?.length > 0 || momentViews.views?.length > 0) && (
+                    <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
+                      {(momentViews.reactions || []).slice(0, 8).map((r, i) => (
+                        <span
+                          key={`${r.uid}-${i}`}
+                          className="theme-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5"
+                          title={r.name}
+                        >
+                          <span>{r.emoji}</span>
+                          <span className="max-w-[60px] truncate">{r.name}</span>
+                        </span>
+                      ))}
+                      {(momentViews.reactions || []).length === 0 &&
+                        (momentViews.views || []).slice(0, 6).map((v) => (
+                          <span key={v.uid} className="theme-pill shrink-0 rounded-full px-2 py-0.5">
+                            {v.name}
+                          </span>
+                        ))}
+                    </div>
+                  )
+                )}
+
+                <div className="flex items-center justify-center gap-1.5">
+                  {["💛", "🔥", "😍", "😂", "💕", "❤️"].map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => handleReactMoment(selectedMoment, emoji)}
+                      className="theme-pill rounded-full px-2.5 py-1 text-base transition hover:scale-110 active:scale-95"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+
+                <form onSubmit={handleCommentMoment} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={momentComment}
+                    onChange={(e) => setMomentComment(e.target.value)}
+                    placeholder="Gửi bình luận / trả lời..."
+                    className="theme-input flex-1 rounded-full px-3.5 py-2 text-xs outline-none focus:ring-2 focus:ring-amber-400/50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={momentCommentSending || !momentComment.trim()}
+                    aria-label="Gửi bình luận"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FFD233] text-zinc-950 transition hover:brightness-95 disabled:opacity-50"
+                  >
+                    {momentCommentSending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}

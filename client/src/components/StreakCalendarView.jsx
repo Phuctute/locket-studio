@@ -10,6 +10,8 @@ export default function StreakCalendarView({
   user,
   moments = [],
   loading = false,
+  hasMore = false,
+  onLoadMore,
   onRefresh,
   onSelectMoment,
   onOpenLogin,
@@ -18,31 +20,31 @@ export default function StreakCalendarView({
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
   });
+  const [selectedDayKey, setSelectedDayKey] = useState(null);
 
-  const { countsByDay, firstMomentByDay, streak } = useMemo(() => {
-    const counts = new Map();
-    const first = new Map();
+  const { momentsByDay, streak } = useMemo(() => {
+    const grouped = new Map();
     for (const m of moments) {
       const raw = m.date || m.timestamp;
       if (!raw) continue;
       const d = new Date(raw);
       if (Number.isNaN(d.getTime())) continue;
       const key = toDayKey(d);
-      counts.set(key, (counts.get(key) || 0) + 1);
-      if (!first.has(key)) first.set(key, m);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(m);
     }
 
     let currentStreak = 0;
     const probe = new Date();
-    if (!counts.has(toDayKey(probe))) {
+    if (!grouped.has(toDayKey(probe))) {
       probe.setDate(probe.getDate() - 1);
     }
-    while (counts.has(toDayKey(probe))) {
+    while (grouped.has(toDayKey(probe))) {
       currentStreak += 1;
       probe.setDate(probe.getDate() - 1);
     }
 
-    return { countsByDay: counts, firstMomentByDay: first, streak: currentStreak };
+    return { momentsByDay: grouped, streak: currentStreak };
   }, [moments]);
 
   if (!user) {
@@ -165,19 +167,28 @@ export default function StreakCalendarView({
           {cells.map((day, idx) => {
             if (!day) return <span key={`e-${idx}`} />;
             const key = `${cursor.year}-${String(cursor.month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-            const count = countsByDay.get(key) || 0;
-            const first = firstMomentByDay.get(key);
+            const dayMoments = momentsByDay.get(key) || [];
+            const count = dayMoments.length;
             const isToday = key === todayKey;
+            const isSelected = key === selectedDayKey;
 
             return (
               <button
                 key={key}
                 type="button"
-                disabled={!first}
-                onClick={() => first && onSelectMoment(first)}
+                disabled={count === 0}
+                onClick={() => {
+                  if (count === 1) {
+                    onSelectMoment(dayMoments[0]);
+                  } else if (count > 1) {
+                    setSelectedDayKey(isSelected ? null : key);
+                  }
+                }}
                 className={`relative flex aspect-square flex-col items-center justify-center rounded-2xl text-xs font-semibold transition ${
                   count > 0
-                    ? "bg-[#FFD233]/90 text-zinc-950 shadow-sm hover:brightness-95"
+                    ? `bg-[#FFD233]/90 text-zinc-950 shadow-sm hover:brightness-95 ${
+                        isSelected ? "ring-2 ring-zinc-900" : ""
+                      }`
                     : isToday
                       ? "ring-2 ring-[#FFD233]"
                       : "theme-pill opacity-70"
@@ -193,7 +204,41 @@ export default function StreakCalendarView({
             );
           })}
         </div>
+
+        {/* Multi-moment day picker */}
+        {selectedDayKey && (momentsByDay.get(selectedDayKey) || []).length > 1 && (
+          <div className="mt-4 border-t pt-3" style={{ borderColor: "var(--border-color)" }}>
+            <p className="theme-muted mb-2 text-xs font-semibold">
+              Ngày {selectedDayKey.split("-").reverse().join("/")} ({momentsByDay.get(selectedDayKey).length} ảnh)
+            </p>
+            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+              {momentsByDay.get(selectedDayKey).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSelectMoment(m)}
+                  className="theme-pill h-16 w-16 shrink-0 overflow-hidden rounded-2xl transition hover:opacity-85"
+                >
+                  {m.thumb ? (
+                    <img src={m.thumb} alt="" className="h-full w-full object-cover" />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
+
+      {hasMore && onLoadMore && (
+        <button
+          type="button"
+          onClick={onLoadMore}
+          disabled={loading}
+          className="theme-pill mx-auto rounded-full px-5 py-2 text-xs font-semibold transition hover:opacity-85 disabled:opacity-50"
+        >
+          {loading ? "Đang tải..." : "Tải thêm khoảnh khắc cũ (tính đủ chuỗi)"}
+        </button>
+      )}
     </div>
   );
 }

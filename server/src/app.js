@@ -149,6 +149,66 @@ export const createApp = () => {
     }
   });
 
+  app.get("/api/locket/moments/:momentUid/views", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const momentUid = String(req.params?.momentUid || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem lượt xem." });
+      }
+      if (!momentUid) {
+        return res.status(400).json({ message: "Thiếu momentUid." });
+      }
+      const data = await locketService.getMomentViews({ userId, idToken, momentUid });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/moments/:momentUid/react", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const momentUid = String(req.params?.momentUid || "").trim();
+      const reaction = String(req.body?.reaction || "❤️").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để thả cảm xúc." });
+      }
+      if (!momentUid) {
+        return res.status(400).json({ message: "Thiếu momentUid." });
+      }
+      const data = await locketService.reactToMoment({ userId, idToken, momentUid, reaction });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/moments/:momentUid/comment", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const momentUid = String(req.params?.momentUid || "").trim();
+      const receiverUid = String(req.body?.receiverUid || userId || "").trim();
+      const text = String(req.body?.text || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để bình luận." });
+      }
+      if (!momentUid || !receiverUid || !text) {
+        return res.status(400).json({ message: "Thiếu nội dung hoặc thông tin khoảnh khắc." });
+      }
+      const data = await locketService.commentOnMoment({
+        userId,
+        idToken,
+        momentUid,
+        receiverUid,
+        text,
+      });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/locket/conversations", async (req, res, next) => {
     try {
       const { userId, idToken } = getAuthFromReq(req);
@@ -198,6 +258,72 @@ export const createApp = () => {
       }
       const message = await locketService.sendMessage({ userId, idToken, receiverUid, text });
       return res.json({ ok: true, message });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.delete("/api/locket/messages", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để thu hồi tin nhắn." });
+      }
+      const conversationId = String(req.query?.conversationId || req.body?.conversationId || "").trim();
+      const messageId = String(req.query?.messageId || req.body?.messageId || "").trim();
+      if (!conversationId || !messageId) {
+        return res.status(400).json({ message: "Thiếu conversationId hoặc messageId." });
+      }
+      const data = await locketService.deleteChatMessage({ userId, idToken, conversationId, messageId });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/messages/react", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để thả cảm xúc tin nhắn." });
+      }
+      const conversationId = String(req.body?.conversationId || "").trim();
+      const messageId = String(req.body?.messageId || "").trim();
+      const emoji = req.body?.emoji ? String(req.body.emoji).trim() : null;
+      if (!conversationId || !messageId) {
+        return res.status(400).json({ message: "Thiếu conversationId hoặc messageId." });
+      }
+      const data = await locketService.reactToChatMessage({
+        userId,
+        idToken,
+        conversationId,
+        messageId,
+        emoji,
+      });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/conversations/read", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập." });
+      }
+      const conversationId = req.body?.conversationId ? String(req.body.conversationId).trim() : null;
+      const otherUserId = req.body?.otherUserId ? String(req.body.otherUserId).trim() : null;
+      if (!conversationId && !otherUserId) {
+        return res.status(400).json({ message: "Thiếu conversationId hoặc otherUserId." });
+      }
+      const data = await locketService.markConversationRead({
+        userId,
+        idToken,
+        conversationId,
+        otherUserId,
+      });
+      return res.json(data);
     } catch (error) {
       return next(error);
     }

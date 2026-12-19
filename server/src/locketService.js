@@ -372,6 +372,65 @@ export const deleteMoment = async ({ userId, idToken, momentUid }) => {
   }
 };
 
+export const getMomentViews = async ({ userId, idToken, momentUid }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const data = await client.moments.getViews(momentUid);
+    const friends = await client.friends.getAllFriends().catch(() => []);
+    const peerMap = new Map(
+      (Array.isArray(friends) ? friends : [])
+        .filter((f) => f && f.uid)
+        .map((f) => [f.uid, normalizeProfile(f)])
+    );
+    const mapUser = (uid) =>
+      peerMap.get(uid) || { uid: uid || "", name: uid ? uid.slice(0, 8) : "Bạn bè", avatar: "" };
+
+    const rawViews = Array.isArray(data?.moment_views) ? data.moment_views : [];
+    const views = rawViews.map((v) => {
+      const uid = typeof v === "string" ? v : v?.user || v?.user_uid || "";
+      return {
+        ...mapUser(uid),
+        viewedAt: v?.viewed_at || v?.created_at || "",
+      };
+    });
+
+    const rawReactions = Array.isArray(data?.reactions) ? data.reactions : [];
+    const reactions = rawReactions.map((r) => ({
+      emoji: r?.emoji || "",
+      ...mapUser(r?.sender || ""),
+      createdAt: r?.created_at || "",
+    }));
+
+    return {
+      count: Number(data?.count ?? views.length) || 0,
+      views,
+      reactions,
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const reactToMoment = async ({ userId, idToken, momentUid, reaction = "❤️" }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    await client.moments.react(momentUid, reaction, false);
+    return { ok: true, reaction };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const commentOnMoment = async ({ userId, idToken, momentUid, receiverUid, text }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const res = await client.moments.comment(momentUid, receiverUid, text, false);
+    return { ok: true, result: res };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
 export const getConversations = async ({ userId, idToken }) => {
   const client = createClient({ userId, idToken });
   try {
@@ -442,6 +501,56 @@ export const sendMessage = async ({ userId, idToken, receiverUid, text }) => {
       isMe: true,
       timestamp: new Date().toISOString(),
     };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const deleteChatMessage = async ({ userId, idToken, conversationId, messageId }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    // Stateless server has no local chat history, so UI enforces own-message check
+    await client.chat.deleteMessage(conversationId, messageId, false);
+    return { ok: true };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const reactToChatMessage = async ({
+  userId,
+  idToken,
+  conversationId,
+  messageId,
+  emoji = null,
+}) => {
+  const client = createClient({ userId, idToken });
+  try {
+    if (emoji) {
+      await client.chat.sendReaction(conversationId, messageId, emoji, false);
+    } else {
+      await client.chat.removeReaction(conversationId, messageId);
+    }
+    return { ok: true, emoji };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const markConversationRead = async ({
+  userId,
+  idToken,
+  conversationId = null,
+  otherUserId = null,
+}) => {
+  const client = createClient({ userId, idToken });
+  try {
+    await client.chat.markAsRead({
+      conversationUid: conversationId,
+      otherUserId,
+      sendReadReceipt: true,
+    });
+    return { ok: true };
   } catch (err) {
     throw mapErrorStatus(err);
   }

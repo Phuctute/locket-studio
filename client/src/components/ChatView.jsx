@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { ArrowLeft, Loader2, MessageCircle, RefreshCw, Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Loader2, MessageCircle, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
+
+const CHAT_QUICK_REACTIONS = ["💛", "🔥", "😍", "😂", "💕"];
 
 const formatShortTime = (iso) => {
   if (!iso) return "";
@@ -14,19 +16,31 @@ const formatShortTime = (iso) => {
 
 export default function ChatView({
   user,
+  friends = [],
   conversations = [],
   activeConv,
   messages = [],
   loading = false,
   messagesLoading = false,
   onRefresh,
+  onRefreshMessages,
   onSelectConv,
+  onStartChatWithFriend,
   onBack,
   onSendMessage,
+  onDeleteMessage,
+  onReactMessage,
   onOpenLogin,
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [activeMsgId, setActiveMsgId] = useState(null);
+  const endRef = useRef(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, activeConv?.id]);
 
   if (!user || user.isDemo) {
     return (
@@ -86,6 +100,17 @@ export default function ChatView({
           <p className="font-display flex-1 truncate text-base font-bold">
             {activeConv.peer.name}
           </p>
+          {onRefreshMessages && (
+            <button
+              type="button"
+              onClick={() => onRefreshMessages(activeConv)}
+              disabled={messagesLoading}
+              aria-label="Làm mới tin nhắn"
+              className="theme-pill rounded-full p-2 transition hover:opacity-80 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${messagesLoading ? "animate-spin" : ""}`} />
+            </button>
+          )}
         </div>
 
         <div className="theme-elevated flex min-h-[320px] flex-1 flex-col gap-2 overflow-y-auto rounded-[28px] p-3">
@@ -96,22 +121,65 @@ export default function ChatView({
           ) : messages.length === 0 ? (
             <p className="theme-muted my-auto text-center text-xs">Chưa có tin nhắn nào.</p>
           ) : (
-            messages.map((m) => (
-              <div
-                key={m.id || `${m.timestamp}-${m.text}`}
-                className={`flex ${m.isMe ? "justify-end" : "justify-start"}`}
-              >
+            messages.map((m) => {
+              const mid = m.id || `${m.timestamp}-${m.text}`;
+              const expanded = activeMsgId === mid;
+              const convId = m.conversationId || activeConv.id;
+              return (
                 <div
-                  className={`max-w-[78%] break-words rounded-2xl px-3.5 py-2 text-sm ${
-                    m.isMe ? "bg-[#FFD233] text-zinc-950" : "theme-pill"
-                  }`}
+                  key={mid}
+                  className={`flex flex-col ${m.isMe ? "items-end" : "items-start"}`}
                 >
-                  <p>{m.text}</p>
-                  {m.reaction && <span className="mt-0.5 block text-xs">{m.reaction}</span>}
+                  <button
+                    type="button"
+                    onClick={() => setActiveMsgId(expanded ? null : mid)}
+                    className={`max-w-[78%] break-words rounded-2xl px-3.5 py-2 text-left text-sm transition ${
+                      m.isMe ? "bg-[#FFD233] text-zinc-950" : "theme-pill"
+                    }`}
+                  >
+                    <p>{m.text}</p>
+                    {m.reaction && <span className="mt-0.5 block text-xs">{m.reaction}</span>}
+                  </button>
+                  {expanded && m.id && convId && (
+                    <div className="mt-1 flex items-center gap-1 rounded-full px-1.5 py-0.5 shadow-sm theme-card">
+                      {!m.isMe && onReactMessage && (
+                        <>
+                          {CHAT_QUICK_REACTIONS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() => {
+                                const nextEmoji = m.reaction === emoji ? null : emoji;
+                                onReactMessage(convId, m.id, nextEmoji);
+                                setActiveMsgId(null);
+                              }}
+                              className="rounded-full px-1 py-0.5 text-sm transition hover:scale-125"
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </>
+                      )}
+                      {m.isMe && onDeleteMessage && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteMessage(convId, m.id);
+                            setActiveMsgId(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/15"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Thu hồi
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
+          <div ref={endRef} />
         </div>
 
         <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">
@@ -139,16 +207,61 @@ export default function ChatView({
     <div className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 px-4 pb-24 pt-1">
       <div className="flex items-center justify-between">
         <h2 className="font-display text-xl font-bold">Tin nhắn</h2>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="theme-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition hover:opacity-80 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Làm mới
-        </button>
+        <div className="flex items-center gap-2">
+          {onStartChatWithFriend && friends.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen((v) => !v)}
+              aria-label="Nhắn tin mới"
+              className="theme-pill inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition hover:opacity-80"
+            >
+              {pickerOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              Mới
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading}
+            className="theme-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition hover:opacity-80 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Làm mới
+          </button>
+        </div>
       </div>
+
+      {pickerOpen && friends.length > 0 && (
+        <div className="theme-elevated rounded-2xl p-3">
+          <p className="theme-muted mb-2 text-[11px] font-semibold">Chọn bạn bè để bắt đầu chat:</p>
+          <div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-1">
+            {friends.map((f) => (
+              <button
+                key={f.uid}
+                type="button"
+                onClick={() => {
+                  setPickerOpen(false);
+                  onStartChatWithFriend(f);
+                }}
+                className="flex shrink-0 flex-col items-center gap-1"
+              >
+                <div className="theme-pill h-11 w-11 overflow-hidden rounded-full ring-2 ring-[#FFD233]/60">
+                  {f.avatar ? (
+                    <img src={f.avatar} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-xs font-bold">
+                      {(f.name || "B")[0].toUpperCase()}
+                    </div>
+                  )}
+                </div>
+                <span className="max-w-[56px] truncate text-[10px] font-medium">
+                  {(f.name || "").split(/\s+/).slice(-1)[0] || "Bạn"}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading && conversations.length === 0 ? (
         <div className="theme-muted flex flex-1 items-center justify-center gap-2 text-sm">

@@ -160,5 +160,43 @@ describe("API routes", () => {
       body: JSON.stringify({ receiverUid: "u2", text: "hi" }),
     });
     assert.equal(r6.status, 401);
+
+    const r7 = await fetch(`${baseUrl}/api/locket/moments/abc123/views`);
+    assert.equal(r7.status, 401);
+
+    const r8 = await fetch(`${baseUrl}/api/locket/moments/abc123/react`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reaction: "❤️" }),
+    });
+    assert.equal(r8.status, 401);
+
+    const r9 = await fetch(`${baseUrl}/api/locket/moments/abc123/comment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receiverUid: "u2", text: "đẹp quá" }),
+    });
+    assert.equal(r9.status, 401);
+
+    const r10 = await fetch(`${baseUrl}/api/locket/messages`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: "c1", messageId: "m1" }),
+    });
+    assert.equal(r10.status, 401);
+
+    const r11 = await fetch(`${baseUrl}/api/locket/messages/react`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: "c1", messageId: "m1", emoji: "💛" }),
+    });
+    assert.equal(r11.status, 401);
+
+    const r12 = await fetch(`${baseUrl}/api/locket/conversations/read`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: "c1" }),
+    });
+    assert.equal(r12.status, 401);
   });
 });

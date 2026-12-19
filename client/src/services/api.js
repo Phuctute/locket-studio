@@ -102,6 +102,50 @@ export const deleteMoment = async (user, momentUid, { mode = "backend" } = {}) =
   return parseJsonSafe(res);
 };
 
+export const fetchMomentViews = async (user, momentUid, { mode = "backend" } = {}) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    return { count: 0, views: [], reactions: [] };
+  }
+  const res = await fetch(`/api/locket/moments/${encodeURIComponent(momentUid)}/views`, {
+    headers: authHeaders(user),
+  });
+  return parseJsonSafe(res);
+};
+
+export const reactToMoment = async (user, momentUid, reaction, { mode = "backend" } = {}) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    throw new Error("Tính năng thả cảm xúc yêu cầu backend Locket Tuco.");
+  }
+  const res = await fetch(`/api/locket/moments/${encodeURIComponent(momentUid)}/react`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ reaction }),
+  });
+  return parseJsonSafe(res);
+};
+
+export const commentOnMoment = async (
+  user,
+  { momentUid, receiverUid, text },
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    throw new Error("Tính năng bình luận yêu cầu backend Locket Tuco.");
+  }
+  const res = await fetch(`/api/locket/moments/${encodeURIComponent(momentUid)}/comment`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ receiverUid, text }),
+  });
+  return parseJsonSafe(res);
+};
+
 export const fetchConversations = async (user, { mode = "backend" } = {}) => {
   if (mode === "standalone" || !user?.idToken || !user?.localId) return [];
   const res = await fetch("/api/locket/conversations", { headers: authHeaders(user) });
@@ -140,6 +184,61 @@ export const sendChatMessage = async (
       ...authHeaders(user),
     },
     body: JSON.stringify({ receiverUid, text }),
+  });
+  return parseJsonSafe(res);
+};
+
+export const deleteChatMessage = async (
+  user,
+  { conversationId, messageId },
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    throw new Error("Tính năng thu hồi tin nhắn yêu cầu backend Locket Tuco.");
+  }
+  const res = await fetch("/api/locket/messages", {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ conversationId, messageId }),
+  });
+  return parseJsonSafe(res);
+};
+
+export const reactToChatMessage = async (
+  user,
+  { conversationId, messageId, emoji },
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) {
+    throw new Error("Tính năng thả cảm xúc tin nhắn yêu cầu backend Locket Tuco.");
+  }
+  const res = await fetch("/api/locket/messages/react", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ conversationId, messageId, emoji }),
+  });
+  return parseJsonSafe(res);
+};
+
+export const markConversationRead = async (
+  user,
+  { conversationId = null, otherUserId = null },
+  { mode = "backend" } = {}
+) => {
+  if (mode === "standalone" || !user?.idToken || !user?.localId) return { ok: true };
+  const res = await fetch("/api/locket/conversations/read", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(user),
+    },
+    body: JSON.stringify({ conversationId, otherUserId }),
   });
   return parseJsonSafe(res);
 };

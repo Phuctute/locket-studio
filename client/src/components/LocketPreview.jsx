@@ -42,16 +42,64 @@ export default function LocketPreview({
   const streamRef = useRef(null);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [captureMode, setCaptureMode] = useState("photo"); // "photo" | "video"
   const [facingMode, setFacingMode] = useState("user");
   const [flashOn, setFlashOn] = useState(false);
+  const [screenFlash, setScreenFlash] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
   const [timerSec, setTimerSec] = useState(0);
   const [countdown, setCountdown] = useState(0);
   const [showFilters, setShowFilters] = useState(false);
   const [cameraError, setCameraError] = useState("");
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const timerRef = useRef(null);
+  const recorderRef = useRef(null);
+  const recordChunksRef = useRef([]);
+  const recordTickRef = useRef(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setCountdown(0);
+  }, []);
+
+  const stopRecordingTimer = useCallback(() => {
+    if (recordTickRef.current) {
+      clearInterval(recordTickRef.current);
+      recordTickRef.current = null;
+    }
+  }, []);
+
+  const applyTorch = useCallback(async (stream, enabled) => {
+    const track = stream?.getVideoTracks?.()[0];
+    if (!track || typeof track.getCapabilities !== "function") return false;
+    try {
+      const caps = track.getCapabilities();
+      if (!caps?.torch) return false;
+      await track.applyConstraints({ advanced: [{ torch: Boolean(enabled) }] });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
+    clearTimer();
+    stopRecordingTimer();
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      try {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordSec(0);
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -59,7 +107,7 @@ export default function LocketPreview({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-  }, []);
+  }, [clearTimer, stopRecordingTimer]);
 
   useEffect(() => {
     if (!cameraActive || previewUrl) {
@@ -75,11 +123,23 @@ export default function LocketPreview({
       return undefined;
     }
 
-    navigator.mediaDevices
-      .getUserMedia({
-        video: { facingMode, width: { ideal: 1080 }, height: { ideal: 1080 } },
-        audio: false,
-      })
+    const wantAudio = captureMode === "video";
+    const openStream = async () => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 1080 }, height: { ideal: 1080 } },
+          audio: wantAudio,
+        });
+      } catch {
+        if (!wantAudio) throw new Error("camera_denied");
+        return navigator.mediaDevices.getUserMedia({
+          video: { facingMode, width: { ideal: 1080 }, height: { ideal: 1080 } },
+          audio: false,
+        });
+      }
+    };
+
+    openStream()
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -88,6 +148,9 @@ export default function LocketPreview({
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+        }
+        if (flashOn && facingMode === "environment") {
+          applyTorch(stream, true);
         }
       })
       .catch(() => {
@@ -100,11 +163,16 @@ export default function LocketPreview({
       cancelled = true;
       stopCamera();
     };
-  }, [cameraActive, facingMode, previewUrl, stopCamera]);
+  }, [cameraActive, captureMode, facingMode, previewUrl, stopCamera, applyTorch]);
+
+  useEffect(() => {
+    if (streamRef.current && facingMode === "environment") {
+      applyTorch(streamRef.current, flashOn);
+    }
+  }, [flashOn, facingMode, applyTorch]);
 
   useEffect(
     () => () => {
-      if (timerRef.current) clearInterval(timerRef.current);
       stopCamera();
     },
     [stopCamera]
@@ -120,24 +188,36 @@ export default function LocketPreview({
     }
   };
 
-  const handleCapture = () => {
+  const handleCapture = async () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
-    const side = Math.min(video.videoWidth, video.videoHeight);
-    const sx = (video.videoWidth - side) / 2;
-    const sy = (video.videoHeight - side) / 2;
+    // Front camera screen-flash fallback (rear camera uses real torch when supported)
+    const needsScreenFlash = flashOn && facingMode === "user";
+    if (needsScreenFlash) {
+      setScreenFlash(true);
+      await new Promise((r) => setTimeout(r, 140));
+    }
+
+    const baseSide = Math.min(video.videoWidth, video.videoHeight);
+    const zoomedSide = baseSide / Math.max(1, zoom);
+    const sx = (video.videoWidth - zoomedSide) / 2;
+    const sy = (video.videoHeight - zoomedSide) / 2;
 
     const canvas = document.createElement("canvas");
-    canvas.width = side;
-    canvas.height = side;
+    canvas.width = baseSide;
+    canvas.height = baseSide;
     const ctx = canvas.getContext("2d");
 
     if (facingMode === "user") {
-      ctx.translate(side, 0);
+      ctx.translate(baseSide, 0);
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(video, sx, sy, side, side, 0, 0, side, side);
+    ctx.drawImage(video, sx, sy, zoomedSide, zoomedSide, 0, 0, baseSide, baseSide);
+
+    if (needsScreenFlash) {
+      setScreenFlash(false);
+    }
 
     canvas.toBlob(
       (blob) => {
@@ -152,12 +232,74 @@ export default function LocketPreview({
     );
   };
 
+  const stopRecording = () => {
+    stopRecordingTimer();
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+  };
+
+  const startRecording = () => {
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === "undefined") {
+      setCameraError("Trình duyệt không hỗ trợ quay video trực tiếp.");
+      return;
+    }
+    const candidates = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"];
+    const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+    try {
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        stopRecordingTimer();
+        setRecording(false);
+        setRecordSec(0);
+        const type = recorder.mimeType || mimeType || "video/webm";
+        const ext = type.includes("mp4") ? "mp4" : "webm";
+        const blob = new Blob(recordChunksRef.current, { type });
+        if (blob.size > 0) {
+          const recorded = new File([blob], `video_${Date.now()}.${ext}`, { type });
+          stopCamera();
+          setCameraActive(false);
+          onSelectFile(recorded);
+        }
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSec(0);
+      let secs = 0;
+      recordTickRef.current = setInterval(() => {
+        secs += 1;
+        setRecordSec(secs);
+        if (secs >= 15) {
+          stopRecording();
+        }
+      }, 1000);
+    } catch {
+      setCameraError("Không thể bắt đầu quay video trên thiết bị này.");
+    }
+  };
+
   const handleShutterClick = () => {
     if (!cameraActive) {
       setCameraActive(true);
       return;
     }
-    if (countdown > 0) return;
+    if (captureMode === "video") {
+      if (recording) stopRecording();
+      else startRecording();
+      return;
+    }
+    if (countdown > 0) {
+      clearTimer();
+      return;
+    }
     if (timerSec === 0) {
       handleCapture();
       return;
@@ -167,9 +309,7 @@ export default function LocketPreview({
     timerRef.current = setInterval(() => {
       left -= 1;
       if (left <= 0) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-        setCountdown(0);
+        clearTimer();
         handleCapture();
       } else {
         setCountdown(left);
@@ -234,13 +374,17 @@ export default function LocketPreview({
     dragRef.current = null;
   };
 
-  const isDefaultCaptionStyle = !customColors?.enabled && theme?.id === "gold";
+  const isDefaultCaptionStyle = !customColors?.enabled && (!theme || theme.id === "standard");
   const hasOverlayStyle = caption.trim().length > 0 && !isDefaultCaptionStyle;
+  const themePrefix = theme?.prefix?.trim() || "";
 
   const filterCss = getFilterCss(filterId);
 
   return (
-    <div className="flex flex-col items-center gap-6">
+    <div className="flex flex-col items-center gap-5">
+      {screenFlash && (
+        <div className="pointer-events-none fixed inset-0 z-[100] bg-white opacity-95" />
+      )}
       <input
         ref={inputRef}
         type="file"
@@ -322,6 +466,14 @@ export default function LocketPreview({
           </>
         )}
 
+        {/* Recording indicator */}
+        {recording && (
+          <div className="pointer-events-none absolute left-1/2 top-5 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-rose-600/90 px-3 py-1 text-xs font-bold text-white backdrop-blur-md">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+            <span>0:{String(recordSec).padStart(2, "0")} / 0:15</span>
+          </div>
+        )}
+
         {/* Timer countdown overlay */}
         {countdown > 0 && (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/25">
@@ -357,23 +509,28 @@ export default function LocketPreview({
               </div>
             )}
 
-            {/* Inline caption pill right inside photo (matches locket-dio.com/locket) */}
+            {/* Inline caption pill right inside photo */}
             <div className="absolute inset-x-4 bottom-5 z-10 flex justify-center">
-              <input
-                type="text"
-                maxLength={100}
-                value={caption}
-                onChange={(e) => onCaptionChange(e.target.value)}
-                onPointerDown={(e) => e.stopPropagation()}
-                placeholder="Nhập tin nhắn..."
-                size={Math.max(12, Math.min(28, (caption || "Nhập tin nhắn...").length))}
-                className={`max-w-[90%] rounded-full px-4 py-2 text-center text-sm font-semibold outline-none backdrop-blur-md transition ${
-                  hasOverlayStyle
-                    ? "shadow-xl"
-                    : "bg-black/30 text-white placeholder:text-white/80 focus:bg-black/45"
+              <div
+                className={`flex max-w-[90%] items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold backdrop-blur-md transition ${
+                  hasOverlayStyle ? "shadow-xl" : "bg-black/30 text-white"
                 }`}
                 style={hasOverlayStyle ? buildOverlayStyle(theme, customColors) : undefined}
-              />
+              >
+                {themePrefix && !caption.trim().startsWith(themePrefix) && (
+                  <span className="shrink-0">{themePrefix}</span>
+                )}
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={caption}
+                  onChange={(e) => onCaptionChange(e.target.value)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  placeholder="Nhập tin nhắn..."
+                  size={Math.max(11, Math.min(26, (caption || "Nhập tin nhắn...").length))}
+                  className="min-w-0 bg-transparent text-center text-sm font-semibold outline-none placeholder:text-white/80"
+                />
+              </div>
             </div>
           </>
         ) : cameraActive ? (
@@ -408,6 +565,52 @@ export default function LocketPreview({
           </button>
         )}
       </div>
+
+      {/* Live Camera Mode Toggle & Filter Bar */}
+      {!previewUrl && (
+        <div className="-mt-2 flex flex-col items-center gap-2">
+          {showFilters && captureMode === "photo" && (
+            <div className="no-scrollbar flex max-w-[92vw] items-center gap-1.5 overflow-x-auto pb-0.5">
+              {PHOTO_FILTERS.map((f) => {
+                const active = filterId === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onFilterChange(f.id)}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                      active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div className="theme-pill inline-flex items-center gap-1 rounded-full p-1 text-[11px] font-bold">
+            {[
+              { id: "photo", label: "Ảnh" },
+              { id: "video", label: "Video" },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                disabled={recording}
+                onClick={() => {
+                  clearTimer();
+                  setCaptureMode(m.id);
+                }}
+                className={`rounded-full px-3 py-1 transition disabled:opacity-50 ${
+                  captureMode === m.id ? "bg-[#FFD233] text-zinc-950" : "theme-muted"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Minimalist 3-Button Bar — clean locket-dio.com/locket style */}
       <div className="flex w-full max-w-[290px] items-center justify-between">
@@ -467,15 +670,41 @@ export default function LocketPreview({
             <button
               type="button"
               onClick={handleShutterClick}
-              aria-label={cameraActive ? "Chụp ảnh" : "Mở camera"}
-              title={cameraActive ? "Chụp ảnh" : "Mở camera"}
+              aria-label={
+                !cameraActive
+                  ? "Mở camera"
+                  : captureMode === "video"
+                    ? recording
+                      ? "Dừng quay"
+                      : "Quay video"
+                    : "Chụp ảnh"
+              }
+              title={
+                !cameraActive
+                  ? "Mở camera"
+                  : captureMode === "video"
+                    ? recording
+                      ? "Dừng quay"
+                      : "Quay video (tối đa 15s)"
+                    : "Chụp ảnh"
+              }
               className="flex h-[80px] w-[80px] items-center justify-center rounded-full border-[4.5px] p-1.5 shadow-sm transition active:scale-95"
-              style={{ borderColor: "var(--shutter-ring)" }}
+              style={{ borderColor: captureMode === "video" ? "#EF4444" : "var(--shutter-ring)" }}
             >
-              <span
-                className="h-full w-full rounded-full border border-black/10"
-                style={{ backgroundColor: "var(--shutter-inner)" }}
-              />
+              {captureMode === "video" ? (
+                <span
+                  className={`transition-all ${
+                    recording
+                      ? "h-7 w-7 rounded-md bg-rose-500"
+                      : "h-full w-full rounded-full bg-rose-500"
+                  }`}
+                />
+              ) : (
+                <span
+                  className="h-full w-full rounded-full border border-black/10"
+                  style={{ backgroundColor: "var(--shutter-inner)" }}
+                />
+              )}
             </button>
 
             <button
