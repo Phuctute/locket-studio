@@ -9,7 +9,7 @@ import multer from "multer";
 import * as locketService from "./locketService.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 
 const upload = multer({
   dest: os.tmpdir(),
@@ -100,14 +100,201 @@ export const createApp = () => {
     }
   });
 
+  app.get("/api/locket/presets", (_req, res) => {
+    res.json({
+      presets: locketService.getCaptionPresets(),
+      reactions: locketService.OFFICIAL_REACTIONS,
+    });
+  });
+
+  app.get("/api/locket/media", async (req, res, next) => {
+    try {
+      const rawUrl = String(req.query?.url || "").trim();
+      const filename = String(req.query?.filename || "locket-tuco.webp")
+        .replace(/[^a-zA-Z0-9._-]/g, "_")
+        .slice(0, 80);
+      let parsed;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ message: "URL không hợp lệ." });
+      }
+      if (parsed.protocol !== "https:" || parsed.hostname !== "firebasestorage.googleapis.com") {
+        return res.status(403).json({ message: "Chỉ hỗ trợ tải file từ Locket Storage." });
+      }
+      const upstream = await fetch(parsed.toString());
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({ message: "Không thể tải file từ Storage." });
+      }
+      const contentType = upstream.headers.get("content-type") || "application/octet-stream";
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      return res.send(buf);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/locket/friends", async (req, res, next) => {
     try {
       const { userId, idToken } = getAuthFromReq(req);
       if (!userId || !idToken) {
         return res.status(401).json({ message: "Vui lòng đăng nhập để tải danh sách bạn bè." });
       }
-      const friends = await locketService.getFriends({ userId, idToken });
+      const refresh = req.query?.refresh === "true" || req.query?.refresh === "1";
+      const friends = await locketService.getFriends({ userId, idToken, refresh });
       return res.json({ friends });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/locket/friends/requests", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem lời mời kết bạn." });
+      }
+      const data = await locketService.getFriendRequests({ userId, idToken });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get("/api/locket/friends/lookup", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const username = String(req.query?.username || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để tìm kiếm." });
+      }
+      if (!username) {
+        return res.status(400).json({ message: "Vui lòng nhập @username." });
+      }
+      const profile = await locketService.lookupUserByUsername({ userId, idToken, username });
+      return res.json({ profile });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/friends/request", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const uid = req.body?.uid ? String(req.body.uid).trim() : null;
+      const username = req.body?.username ? String(req.body.username).trim() : null;
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để gửi lời mời." });
+      }
+      if (!uid && !username) {
+        return res.status(400).json({ message: "Thiếu UID hoặc @username." });
+      }
+      const data = await locketService.sendFriendRequest({ userId, idToken, uid, username });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/friends/accept", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const uid = String(req.body?.uid || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để chấp nhận lời mời." });
+      }
+      if (!uid) return res.status(400).json({ message: "Thiếu UID." });
+      const data = await locketService.acceptFriendRequest({ userId, idToken, uid });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.delete("/api/locket/friends/:uid", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const uid = String(req.params?.uid || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xoá bạn." });
+      }
+      if (!uid) return res.status(400).json({ message: "Thiếu UID." });
+      const data = await locketService.removeFriend({ userId, idToken, uid });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/friends/block", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const uid = String(req.body?.uid || "").trim();
+      const unblock = Boolean(req.body?.unblock);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập." });
+      }
+      if (!uid) return res.status(400).json({ message: "Thiếu UID." });
+      const data = await locketService.blockFriend({ userId, idToken, uid, unblock });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/profile", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để cập nhật hồ sơ." });
+      }
+      const data = await locketService.updateProfile({
+        userId,
+        idToken,
+        firstName: req.body?.firstName,
+        lastName: req.body?.lastName,
+        birthdate: req.body?.birthdate,
+      });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post("/api/locket/profile/avatar", upload.single("avatar"), async (req, res, next) => {
+    const file = req.file;
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        if (file?.path) await fsPromises.unlink(file.path).catch(() => {});
+        return res.status(401).json({ message: "Vui lòng đăng nhập để đổi ảnh đại diện." });
+      }
+      if (!file) {
+        return res.status(400).json({ message: "Vui lòng chọn ảnh đại diện." });
+      }
+      const data = await locketService.updateAvatar({ userId, idToken, file });
+      return res.json(data);
+    } catch (error) {
+      if (file?.path) await fsPromises.unlink(file.path).catch(() => {});
+      return next(error);
+    }
+  });
+
+  app.get("/api/locket/rollcall", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập để xem Rollcall." });
+      }
+      const data = await locketService.getRollcall({
+        userId,
+        idToken,
+        week: req.query?.week ? Number(req.query.week) : null,
+        year: req.query?.year ? Number(req.query.year) : null,
+      });
+      return res.json(data);
     } catch (error) {
       return next(error);
     }
@@ -209,6 +396,21 @@ export const createApp = () => {
     }
   });
 
+  app.post("/api/locket/moments/:momentUid/view", async (req, res, next) => {
+    try {
+      const { userId, idToken } = getAuthFromReq(req);
+      const momentUid = String(req.params?.momentUid || "").trim();
+      if (!userId || !idToken) {
+        return res.status(401).json({ message: "Vui lòng đăng nhập." });
+      }
+      if (!momentUid) return res.status(400).json({ message: "Thiếu momentUid." });
+      const data = await locketService.markMomentViewed({ userId, idToken, momentUid });
+      return res.json(data);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   app.get("/api/locket/conversations", async (req, res, next) => {
     try {
       const { userId, idToken } = getAuthFromReq(req);
@@ -253,10 +455,17 @@ export const createApp = () => {
       }
       const receiverUid = String(req.body?.receiverUid || "").trim();
       const text = String(req.body?.text || "").trim();
-      if (!receiverUid || !text) {
+      const momentUid = req.body?.momentUid ? String(req.body.momentUid).trim() : null;
+      if (!receiverUid || (!text && !momentUid)) {
         return res.status(400).json({ message: "Thiếu người nhận hoặc nội dung tin nhắn." });
       }
-      const message = await locketService.sendMessage({ userId, idToken, receiverUid, text });
+      const message = await locketService.sendMessage({
+        userId,
+        idToken,
+        receiverUid,
+        text,
+        momentUid,
+      });
       return res.json({ ok: true, message });
     } catch (error) {
       return next(error);
@@ -332,21 +541,27 @@ export const createApp = () => {
   app.post("/api/locket/upload", upload.single("media"), async (req, res, next) => {
     const file = req.file;
     try {
-      const userId = String(req.body?.userId || "").trim();
-      const idToken = String(req.body?.idToken || "").trim();
+      const headerAuth = getAuthFromReq(req);
+      const userId = String(headerAuth.userId || req.body?.userId || "").trim();
+      const idToken = String(headerAuth.idToken || req.body?.idToken || "").trim();
       const caption = String(req.body?.caption || "");
       const isPrivate = req.body?.isPrivate === "true" || req.body?.isPrivate === true;
+      const recipientMode = String(req.body?.recipientMode || "").trim();
 
       if (!file) {
         return res.status(400).json({ message: "Vui lòng chọn ảnh hoặc video để đăng." });
       }
       if (!userId || !idToken) {
         await fsPromises.unlink(file.path).catch(() => {});
-        return res.status(400).json({ message: "Thiếu thông tin xác thực (userId / idToken)." });
+        return res.status(401).json({ message: "Vui lòng đăng nhập để đăng ảnh/video." });
       }
 
       const overlay = parseOverlay(req.body?.overlay);
       const recipients = parseRecipients(req.body?.recipients);
+      if (recipientMode === "selected" && recipients.length === 0) {
+        await fsPromises.unlink(file.path).catch(() => {});
+        return res.status(400).json({ message: "Vui lòng chọn ít nhất 1 bạn bè để gửi." });
+      }
       const isImage = file.mimetype?.startsWith("image/");
       const isVideo = file.mimetype?.startsWith("video/");
 
@@ -383,7 +598,7 @@ export const createApp = () => {
 
   app.use((err, _req, res, _next) => {
     if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
-      return res.status(400).json({ message: "Dung lượng file vượt quá giới hạn 15MB." });
+      return res.status(400).json({ message: "Dung lượng file vượt quá giới hạn 25MB." });
     }
     const status = err.status || 500;
     const message = err.message || "Lỗi máy chủ nội bộ.";

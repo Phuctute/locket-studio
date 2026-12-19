@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Loader2, MessageCircle, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
+import { ArrowLeft, Copy, Loader2, MessageCircle, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 
-const CHAT_QUICK_REACTIONS = ["💛", "🔥", "😍", "😂", "💕"];
+const CHAT_QUICK_REACTIONS = ["💛", "💖", "🥰", "😂", "🔥", "💋", "🫶", "❤️", "😍", "💕"];
 
 const formatShortTime = (iso) => {
   if (!iso) return "";
@@ -30,6 +30,7 @@ export default function ChatView({
   onSendMessage,
   onDeleteMessage,
   onReactMessage,
+  onCopyMessage,
   onOpenLogin,
 }) {
   const [draft, setDraft] = useState("");
@@ -41,6 +42,15 @@ export default function ChatView({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, activeConv?.id]);
+
+  // Lightweight polling for active chat thread (stateless, no dangling server WS)
+  useEffect(() => {
+    if (!activeConv?.peer?.uid || !onRefreshMessages) return undefined;
+    const id = setInterval(() => {
+      onRefreshMessages(activeConv, { silent: true });
+    }, 6000);
+    return () => clearInterval(id);
+  }, [activeConv?.id, activeConv?.peer?.uid]);
 
   if (!user || user.isDemo) {
     return (
@@ -141,7 +151,7 @@ export default function ChatView({
                     {m.reaction && <span className="mt-0.5 block text-xs">{m.reaction}</span>}
                   </button>
                   {expanded && m.id && convId && (
-                    <div className="mt-1 flex items-center gap-1 rounded-full px-1.5 py-0.5 shadow-sm theme-card">
+                    <div className="theme-card mt-1 flex max-w-[92%] flex-wrap items-center gap-1 rounded-2xl px-2 py-1 shadow-sm">
                       {!m.isMe && onReactMessage && (
                         <>
                           {CHAT_QUICK_REACTIONS.map((emoji) => (
@@ -159,6 +169,19 @@ export default function ChatView({
                             </button>
                           ))}
                         </>
+                      )}
+                      {onCopyMessage && m.text && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCopyMessage(m.text);
+                            setActiveMsgId(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold hover:bg-black/10"
+                        >
+                          <Copy className="h-3 w-3" />
+                          Chép
+                        </button>
                       )}
                       {m.isMe && onDeleteMessage && (
                         <button
@@ -178,6 +201,11 @@ export default function ChatView({
                 </div>
               );
             })
+          )}
+          {activeConv.otherLastReadAt && messages.length > 0 && messages[messages.length - 1]?.isMe && (
+            <p className="theme-muted pr-1 text-right text-[10px]">
+              Đã xem · {formatShortTime(activeConv.otherLastReadAt)}
+            </p>
           )}
           <div ref={endRef} />
         </div>

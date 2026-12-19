@@ -131,11 +131,24 @@ describe("API routes", () => {
     assert.equal(res.status, 400);
   });
 
-  it("POST /api/locket/upload rejects missing credentials with 400", async () => {
+  it("POST /api/locket/upload rejects missing credentials with 401", async () => {
     const form = new FormData();
     form.append("media", new Blob(["fake-img"], { type: "image/webp" }), "test.webp");
     const res = await fetch(`${baseUrl}/api/locket/upload`, { method: "POST", body: form });
-    assert.equal(res.status, 400);
+    assert.equal(res.status, 401);
+  });
+
+  it("GET /api/locket/presets returns 158 presets and 10 official reactions", async () => {
+    const res = await fetch(`${baseUrl}/api/locket/presets`);
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.presets.length, 158);
+    assert.equal(json.reactions.length, 10);
+  });
+
+  it("GET /api/locket/media blocks non-Firebase host with 403", async () => {
+    const res = await fetch(`${baseUrl}/api/locket/media?url=https://example.com/secret`);
+    assert.equal(res.status, 403);
   });
 
   it("locket.js read/delete routes reject missing auth headers with 401", async () => {
@@ -198,5 +211,24 @@ describe("API routes", () => {
       body: JSON.stringify({ conversationId: "c1" }),
     });
     assert.equal(r12.status, 401);
+
+    const r13 = await fetch(`${baseUrl}/api/locket/friends/requests`);
+    assert.equal(r13.status, 401);
+
+    const r14 = await fetch(`${baseUrl}/api/locket/friends/lookup?username=test`);
+    assert.equal(r14.status, 401);
+
+    const r15 = await fetch(`${baseUrl}/api/locket/profile`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ firstName: "A" }),
+    });
+    assert.equal(r15.status, 401);
+
+    const r16 = await fetch(`${baseUrl}/api/locket/rollcall`);
+    assert.equal(r16.status, 401);
+
+    const r17 = await fetch(`${baseUrl}/api/locket/moments/abc123/view`, { method: "POST" });
+    assert.equal(r17.status, 401);
   });
 });

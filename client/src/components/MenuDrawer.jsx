@@ -1,12 +1,32 @@
 import { useEffect, useState } from "react";
-import { KeyRound, LogOut, Moon, Sun, Trash2, X } from "lucide-react";
+import {
+  CalendarRange,
+  EyeOff,
+  Frame,
+  KeyRound,
+  LogOut,
+  Moon,
+  Sun,
+  Trash2,
+  UserCog,
+  Users,
+  X,
+} from "lucide-react";
 import { UI_THEMES } from "../constants/uiThemes.js";
+import { CAMERA_FRAMES } from "../utils/smartOverlays.js";
 
 export default function MenuDrawer({
   open,
   onClose,
   uiTheme,
   onSelectUiTheme,
+  frameId = "none",
+  onSelectFrame,
+  anonymousView = false,
+  onToggleAnonymousView,
+  onOpenFriends,
+  onOpenProfileEdit,
+  onOpenRollcall,
   runtimeMode,
   user,
   onLogout,
@@ -51,6 +71,95 @@ export default function MenuDrawer({
             </button>
           </div>
         </div>
+
+        {user && !user.isDemo && runtimeMode === "backend" && (
+          <section className="mb-4 space-y-1.5">
+            <h3 className="theme-muted mb-2 text-[11px] font-bold uppercase tracking-wider">
+              Tài khoản & Tiện ích
+            </h3>
+            {onOpenProfileEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenProfileEdit();
+                }}
+                className="theme-elevated flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+              >
+                <UserCog className="h-4 w-4 text-amber-500" />
+                Chỉnh sửa hồ sơ & Avatar
+              </button>
+            )}
+            {onOpenFriends && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFriends();
+                }}
+                className="theme-elevated flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+              >
+                <Users className="h-4 w-4 text-sky-500" />
+                Quản lý bạn bè & Lời mời
+              </button>
+            )}
+            {onOpenRollcall && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenRollcall();
+                }}
+                className="theme-elevated flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+              >
+                <CalendarRange className="h-4 w-4 text-emerald-500" />
+                Rollcall tuần
+              </button>
+            )}
+            {onToggleAnonymousView && (
+              <button
+                type="button"
+                onClick={onToggleAnonymousView}
+                className="theme-elevated flex w-full items-center justify-between rounded-2xl px-3 py-2 text-xs font-semibold transition hover:opacity-85"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <EyeOff className="h-4 w-4 text-violet-500" />
+                  Xem ẩn danh
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    anonymousView ? "bg-[#FFD233] text-zinc-950" : "theme-pill theme-muted"
+                  }`}
+                >
+                  {anonymousView ? "BẬT" : "TẮT"}
+                </span>
+              </button>
+            )}
+          </section>
+        )}
+
+        {onSelectFrame && (
+          <section className="mb-4">
+            <h3 className="theme-muted mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider">
+              <Frame className="h-3.5 w-3.5" />
+              Khung Camera
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {CAMERA_FRAMES.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => onSelectFrame(f.id)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    frameId === f.id ? "bg-[#FFD233] text-zinc-950" : "theme-pill theme-muted"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="mb-5">
           <h3 className="theme-muted mb-2 text-[11px] font-bold uppercase tracking-wider">

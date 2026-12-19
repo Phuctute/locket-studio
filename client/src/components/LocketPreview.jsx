@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { buildOverlayStyle } from "../constants/themes.js";
 import { PHOTO_FILTERS, getFilterCss } from "../utils/imageCrop.js";
+import { CAMERA_FRAMES } from "../utils/smartOverlays.js";
 
 const ZOOM_STEPS = [1, 1.5, 2];
 const TIMER_STEPS = [0, 3, 5];
@@ -24,6 +25,11 @@ export default function LocketPreview({
   customColors,
   zoom,
   offset,
+  rotate = 0,
+  flipH = false,
+  flipV = false,
+  skipCrop = false,
+  frameId = "none",
   filterId,
   sending,
   showTools,
@@ -213,7 +219,12 @@ export default function LocketPreview({
       ctx.translate(baseSide, 0);
       ctx.scale(-1, 1);
     }
+    const activeCssFilter = getFilterCss(filterId);
+    if (activeCssFilter && activeCssFilter !== "none") {
+      ctx.filter = activeCssFilter;
+    }
     ctx.drawImage(video, sx, sy, zoomedSide, zoomedSide, 0, 0, baseSide, baseSide);
+    ctx.filter = "none";
 
     if (needsScreenFlash) {
       setScreenFlash(false);
@@ -225,7 +236,7 @@ export default function LocketPreview({
         const captured = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
         stopCamera();
         setCameraActive(false);
-        onSelectFile(captured);
+        onSelectFile(captured, { preserveFilter: true });
       },
       "image/jpeg",
       0.92
@@ -377,6 +388,7 @@ export default function LocketPreview({
   const isDefaultCaptionStyle = !customColors?.enabled && (!theme || theme.id === "standard");
   const hasOverlayStyle = caption.trim().length > 0 && !isDefaultCaptionStyle;
   const themePrefix = theme?.prefix?.trim() || "";
+  const activeFrame = CAMERA_FRAMES.find((f) => f.id === frameId) || CAMERA_FRAMES[0];
 
   const filterCss = getFilterCss(filterId);
 
@@ -499,14 +511,22 @@ export default function LocketPreview({
                   src={previewUrl}
                   alt="Preview"
                   draggable={false}
-                  className="h-full w-full select-none object-cover"
+                  className={`h-full w-full select-none ${skipCrop ? "object-contain bg-black" : "object-cover"}`}
                   style={{
-                    transform: `translate(${offset.x}%, ${offset.y}%) scale(${zoom})`,
+                    transform: `translate(${offset.x}%, ${offset.y}%) scale(${zoom * (flipH ? -1 : 1)}, ${zoom * (flipV ? -1 : 1)}) rotate(${rotate}deg)`,
                     transformOrigin: "center",
                     filter: filterCss,
                   }}
                 />
               </div>
+            )}
+
+            {/* Cosmetic camera frame overlay */}
+            {frameId !== "none" && (
+              <div
+                className="pointer-events-none absolute inset-0 z-[5] rounded-[56px]"
+                style={activeFrame.style}
+              />
             )}
 
             {/* Inline caption pill right inside photo */}

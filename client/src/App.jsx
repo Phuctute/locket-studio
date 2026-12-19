@@ -6,6 +6,8 @@ import {
   ChevronDown,
   Download,
   Eye,
+  FlipHorizontal2,
+  FlipVertical2,
   Home,
   Loader2,
   Lock,
@@ -13,6 +15,9 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
+  Repeat2,
+  RotateCcw,
+  RotateCw,
   Send,
   Sparkles,
   Trash2,
@@ -22,27 +27,43 @@ import {
   X,
 } from "lucide-react";
 import ChatView from "./components/ChatView.jsx";
+import FriendsSheet from "./components/FriendsSheet.jsx";
 import LocketPreview from "./components/LocketPreview.jsx";
 import LoginModal from "./components/LoginModal.jsx";
 import MenuDrawer from "./components/MenuDrawer.jsx";
 import OverlayPicker from "./components/OverlayPicker.jsx";
+import ProfileEditModal from "./components/ProfileEditModal.jsx";
+import RollcallModal from "./components/RollcallModal.jsx";
 import StreakCalendarView from "./components/StreakCalendarView.jsx";
 import { OVERLAY_THEMES, getCurrentTimeLabel } from "./constants/themes.js";
+import { UI_THEMES } from "./constants/uiThemes.js";
 import {
+  acceptFriendRequest,
+  blockFriend,
+  buildMediaDownloadUrl,
   commentOnMoment,
   deleteChatMessage,
   deleteMoment,
   detectRuntime,
   fetchConversations,
+  fetchFriendRequests,
   fetchFriends,
   fetchMessages,
   fetchMoments,
   fetchMomentViews,
+  fetchPresets,
+  fetchRollcall,
+  lookupFriendByUsername,
   markConversationRead,
+  markMomentViewed,
   reactToChatMessage,
   reactToMoment,
   refreshSession,
+  removeFriend,
   sendChatMessage,
+  sendFriendRequest,
+  updateAvatar,
+  updateProfile,
   uploadMoment,
 } from "./services/api.js";
 import {
@@ -56,6 +77,9 @@ const HISTORY_STORAGE_KEY = "locket_studio_history";
 const API_KEY_STORAGE_KEY = "locket_studio_api_key";
 const UI_THEME_STORAGE_KEY = "locket_studio_ui_theme_v21";
 const FRIENDS_STORAGE_KEY = "locket_studio_friends";
+const SAVED_CAPTIONS_KEY = "locket_tuco_saved_captions";
+const FRAME_STORAGE_KEY = "locket_tuco_frame_id";
+const ANON_VIEW_KEY = "locket_tuco_anon_view";
 
 const readStorage = (key, fallback) => {
   try {
@@ -79,11 +103,28 @@ export default function App() {
   const [uiTheme, setUiTheme] = useState(() => {
     try {
       const saved = localStorage.getItem(UI_THEME_STORAGE_KEY) || "light";
-      return ["light", "dark", "luxury", "valentine"].includes(saved) ? saved : "light";
+      return UI_THEMES.some((t) => t.id === saved) ? saved : "light";
     } catch {
       return "light";
     }
   });
+  const [frameId, setFrameId] = useState(() => {
+    try {
+      return localStorage.getItem(FRAME_STORAGE_KEY) || "none";
+    } catch {
+      return "none";
+    }
+  });
+  const [anonymousView, setAnonymousView] = useState(() => {
+    try {
+      return localStorage.getItem(ANON_VIEW_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [savedCaptions, setSavedCaptions] = useState(() => readStorage(SAVED_CAPTIONS_KEY, []));
+  const [presets, setPresets] = useState([]);
+  const [selectedPreset, setSelectedPreset] = useState(null);
   const [runtimeMode, setRuntimeMode] = useState("standalone");
   const [apiKeyConfigured, setApiKeyConfigured] = useState(true);
   const [savedApiKey, setSavedApiKey] = useState(() => {
@@ -101,9 +142,14 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [rollcallOpen, setRollcallOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("camera"); // "calendar" | "camera" | "chat"
   const [friendsLoading, setFriendsLoading] = useState(false);
+  const [friendRequests, setFriendRequests] = useState({ incoming: [], outgoing: [] });
+  const [historyFriendFilter, setHistoryFriendFilter] = useState(null);
   const [liveMoments, setLiveMoments] = useState([]);
   const [momentsLoading, setMomentsLoading] = useState(false);
   const [momentsPageToken, setMomentsPageToken] = useState(null);
@@ -128,6 +174,10 @@ export default function App() {
   const [caption, setCaption] = useState("");
   const [themeId, setThemeId] = useState("standard");
   const [filterId, setFilterId] = useState("none");
+  const [rotate, setRotate] = useState(0);
+  const [flipH, setFlipH] = useState(false);
+  const [flipV, setFlipV] = useState(false);
+  const [skipCrop, setSkipCrop] = useState(false);
   const [customColors, setCustomColors] = useState({
     enabled: false,
     bgStart: "#FFB800",
@@ -142,6 +192,7 @@ export default function App() {
 
   const activeTheme = OVERLAY_THEMES.find((t) => t.id === themeId) || OVERLAY_THEMES[0];
   const isVideo = Boolean(file?.type?.startsWith("video/"));
+  const unreadChatCount = conversations.filter((c) => c.isRead === false).length;
 
   useEffect(() => {
     document.documentElement.dataset.uiTheme = uiTheme;
@@ -157,12 +208,50 @@ export default function App() {
       .then((res) => {
         setRuntimeMode(res.mode);
         setApiKeyConfigured(Boolean(res.apiKeyConfigured));
+        if (res.mode === "backend") {
+          fetchPresets({ mode: "backend" })
+            .then((data) => {
+              if (Array.isArray(data?.presets)) setPresets(data.presets);
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {
         setRuntimeMode("standalone");
         setApiKeyConfigured(false);
       });
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FRAME_STORAGE_KEY, frameId);
+    } catch {}
+  }, [frameId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ANON_VIEW_KEY, anonymousView ? "1" : "0");
+    } catch {}
+  }, [anonymousView]);
+
+  const handleSaveCaption = (text) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const next = [clean, ...savedCaptions.filter((c) => c !== clean)].slice(0, 12);
+    setSavedCaptions(next);
+    try {
+      localStorage.setItem(SAVED_CAPTIONS_KEY, JSON.stringify(next));
+    } catch {}
+    showToast("success", "Đã lưu caption yêu thích!");
+  };
+
+  const handleRemoveSavedCaption = (text) => {
+    const next = savedCaptions.filter((c) => c !== text);
+    setSavedCaptions(next);
+    try {
+      localStorage.setItem(SAVED_CAPTIONS_KEY, JSON.stringify(next));
+    } catch {}
+  };
 
   useEffect(() => {
     return () => {
@@ -244,16 +333,15 @@ export default function App() {
     }
   };
 
-  const loadFriends = async (targetUser = user) => {
+  const loadFriends = async (targetUser = user, { refresh = false } = {}) => {
     if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
     setFriendsLoading(true);
     try {
-      const list = await withAuthRetry((u) => fetchFriends(u, { mode: runtimeMode }), targetUser);
-      if (list.length > 0) {
-        const byUid = new Map(savedFriends.map((f) => [f.uid, f]));
-        list.forEach((f) => byUid.set(f.uid, f));
-        saveFriends(Array.from(byUid.values()));
-      }
+      const list = await withAuthRetry(
+        (u) => fetchFriends(u, { mode: runtimeMode, refresh }),
+        targetUser
+      );
+      saveFriends(list);
     } catch {
       // Keep cached friends on transient error
     } finally {
@@ -261,7 +349,20 @@ export default function App() {
     }
   };
 
-  const loadMoments = async ({ append = false, targetUser = user } = {}) => {
+  const syncFriendsAndRequests = async () => {
+    if (!isLiveBackend) return;
+    await loadFriends(user, { refresh: true });
+    try {
+      const reqs = await withAuthRetry((u) => fetchFriendRequests(u, { mode: runtimeMode }));
+      setFriendRequests(reqs || { incoming: [], outgoing: [] });
+    } catch {}
+  };
+
+  const loadMoments = async ({
+    append = false,
+    targetUser = user,
+    filteredByUserId = historyFriendFilter?.uid || null,
+  } = {}) => {
     if (!targetUser || targetUser.isDemo || runtimeMode !== "backend") return;
     setMomentsLoading(true);
     try {
@@ -269,7 +370,11 @@ export default function App() {
         (u) =>
           fetchMoments(
             u,
-            { limit: 24, pageToken: append ? momentsPageToken : null },
+            {
+              limit: 24,
+              pageToken: append ? momentsPageToken : null,
+              filteredByUserId,
+            },
             { mode: runtimeMode }
           ),
         targetUser
@@ -333,8 +438,8 @@ export default function App() {
     }
   };
 
-  const loadMessagesForConv = async (conv) => {
-    setChatMessagesLoading(true);
+  const loadMessagesForConv = async (conv, { silent = false } = {}) => {
+    if (!silent) setChatMessagesLoading(true);
     try {
       const msgs = await withAuthRetry((u) =>
         fetchMessages(
@@ -345,9 +450,9 @@ export default function App() {
       );
       setChatMessages(msgs);
     } catch (err) {
-      showToast("error", err.message || "Không thể tải tin nhắn.");
+      if (!silent) showToast("error", err.message || "Không thể tải tin nhắn.");
     } finally {
-      setChatMessagesLoading(false);
+      if (!silent) setChatMessagesLoading(false);
     }
   };
 
@@ -468,6 +573,9 @@ export default function App() {
     setMomentViews(null);
     setMomentComment("");
     if (moment?.source === "locket" && isLiveBackend) {
+      if (!anonymousView && moment.userId && moment.userId !== user?.localId) {
+        withAuthRetry((u) => markMomentViewed(u, moment.id)).catch(() => {});
+      }
       setMomentViewsLoading(true);
       try {
         const data = await withAuthRetry((u) =>
@@ -488,16 +596,41 @@ export default function App() {
       showToast("success", `Đã thả ${emoji}!`);
       setMomentViews((prev) => {
         if (!prev) return prev;
+        const others = (prev.reactions || []).filter((r) => r.uid !== user?.localId);
         return {
           ...prev,
           reactions: [
-            ...(prev.reactions || []),
             { emoji, name: user?.displayName || "Bạn", uid: user?.localId || "", avatar: user?.profilePicture || "" },
+            ...others,
           ],
         };
       });
     } catch (err) {
       showToast("error", err.message || "Không thể thả cảm xúc.");
+    }
+  };
+
+  const handleRepostMoment = async (moment) => {
+    const src = moment.videoUrl || moment.imageUrl || moment.thumb;
+    if (!src) return;
+    try {
+      const downloadUrl = buildMediaDownloadUrl(src, `repost.${moment.videoUrl ? "mp4" : "webp"}`);
+      const res = await fetch(downloadUrl);
+      if (!res.ok) throw new Error("Không tải được media để đăng lại.");
+      const blob = await res.blob();
+      const f = new File(
+        [blob],
+        `repost_${Date.now()}.${moment.videoUrl ? "mp4" : "webp"}`,
+        { type: blob.type || (moment.videoUrl ? "video/mp4" : "image/webp") }
+      );
+      setSelectedMoment(null);
+      setHistoryOpen(false);
+      setActiveTab("camera");
+      handleSelectFile(f);
+      if (moment.caption) setCaption(moment.caption);
+      showToast("success", "Đã mở ảnh để đăng lại!");
+    } catch (err) {
+      showToast("error", err.message || "Không thể đăng lại.");
     }
   };
 
@@ -586,13 +719,13 @@ export default function App() {
     showToast("success", "Đã xoá cache & lịch sử cục bộ!");
   };
 
-  const handleSelectFile = (selected) => {
+  const handleSelectFile = (selected, { preserveFilter = false } = {}) => {
     if (!selected.type.startsWith("image/") && !selected.type.startsWith("video/")) {
       showToast("error", "Chỉ hỗ trợ file ảnh hoặc video.");
       return;
     }
-    if (selected.size > 15 * 1024 * 1024) {
-      showToast("error", "Dung lượng tối đa là 15MB (video sẽ tự nén về dưới 6MB).");
+    if (selected.size > 25 * 1024 * 1024) {
+      showToast("error", "Dung lượng tối đa là 25MB (video sẽ tự nén về dưới 6MB).");
       return;
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -600,7 +733,12 @@ export default function App() {
     setPreviewUrl(URL.createObjectURL(selected));
     setZoom(1);
     setOffset({ x: 0, y: 0 });
-    setFilterId("none");
+    setRotate(0);
+    setFlipH(false);
+    setFlipV(false);
+    setSkipCrop(false);
+    setSelectedPreset(null);
+    if (!preserveFilter) setFilterId("none");
     setShowSendTools(false);
   };
 
@@ -610,6 +748,11 @@ export default function App() {
     setPreviewUrl("");
     setZoom(1);
     setOffset({ x: 0, y: 0 });
+    setRotate(0);
+    setFlipH(false);
+    setFlipV(false);
+    setSkipCrop(false);
+    setSelectedPreset(null);
     setFilterId("none");
     setShowSendTools(false);
   };
@@ -624,11 +767,22 @@ export default function App() {
             offsetX: offset.x,
             offsetY: offset.y,
             filter: filterId,
+            rotate,
+            flipH,
+            flipV,
+            skipCrop,
           });
+      const ext = isVideo
+        ? file.type.includes("webm")
+          ? "webm"
+          : "mp4"
+        : target.type === "image/jpeg"
+          ? "jpg"
+          : "webp";
       const url = URL.createObjectURL(target);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `locket-tuco-${Date.now()}.${isVideo ? "mp4" : "webp"}`;
+      a.download = `locket-tuco-${Date.now()}.${ext}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -682,13 +836,23 @@ export default function App() {
 
   const buildOverlayPayload = () => {
     const text = caption.trim();
-    if (!text) return null;
+    if (!text && !selectedPreset) return null;
     if (customColors.enabled) {
       return {
         type: "gradient",
         text,
         textColor: customColors.text,
         colors: [customColors.bgStart, customColors.bgEnd],
+      };
+    }
+    if (selectedPreset) {
+      return {
+        type: selectedPreset.key,
+        presetKey: selectedPreset.key,
+        icon: selectedPreset.icon || null,
+        text: text || selectedPreset.text || "",
+        textColor: selectedPreset.textColor || "#FFFFFF",
+        colors: selectedPreset.colors || [],
       };
     }
     return {
@@ -720,6 +884,10 @@ export default function App() {
 
     const isPrivate = recipientMode === "private";
     const recipients = recipientMode === "selected" ? selectedFriendUids : [];
+    if (recipientMode === "selected" && recipients.length === 0) {
+      showToast("error", "Vui lòng chọn ít nhất 1 người bạn hoặc chuyển sang Tất cả.");
+      return;
+    }
 
     setSending(true);
     try {
@@ -730,6 +898,10 @@ export default function App() {
             offsetX: offset.x,
             offsetY: offset.y,
             filter: filterId,
+            rotate,
+            flipH,
+            flipV,
+            skipCrop,
           });
       const overlay = buildOverlayPayload();
       const thumb = await createSmallThumbDataUrl(uploadFile, 360);
@@ -761,6 +933,7 @@ export default function App() {
             caption: caption.trim(),
             overlay,
             recipients,
+            recipientMode,
             isPrivate,
             user: u,
             mode: runtimeMode,
@@ -886,6 +1059,12 @@ export default function App() {
           onSendMessage={handleSendChatMessage}
           onDeleteMessage={handleDeleteChatMessage}
           onReactMessage={handleReactChatMessage}
+          onCopyMessage={(text) => {
+            navigator.clipboard?.writeText(text).then(
+              () => showToast("success", "Đã sao chép tin nhắn!"),
+              () => showToast("error", "Không thể sao chép.")
+            );
+          }}
           onOpenLogin={() => setLoginOpen(true)}
         />
       ) : (
@@ -898,10 +1077,15 @@ export default function App() {
             previewUrl={previewUrl}
             isVideo={isVideo}
             caption={caption}
-            theme={activeTheme}
+            theme={selectedPreset ? { id: selectedPreset.key, colors: selectedPreset.colors, textColor: selectedPreset.textColor, prefix: selectedPreset.icon ? `${selectedPreset.icon} ` : "" } : activeTheme}
             customColors={customColors}
             zoom={zoom}
             offset={offset}
+            rotate={rotate}
+            flipH={flipH}
+            flipV={flipV}
+            skipCrop={skipCrop}
+            frameId={frameId}
             filterId={filterId}
             sending={sending}
             showTools={showSendTools}
@@ -917,27 +1101,77 @@ export default function App() {
 
           {previewUrl ? (
             <div className="mt-4 flex w-full max-w-[420px] flex-col gap-4">
-              {/* Optional styling & filter panel — toggled by the Sparkles button */}
+              {/* Optional styling, crop transform & filter panel — toggled by the Sparkles button */}
               {showSendTools && (
                 <div className="space-y-3">
                   {!isVideo && (
-                    <div className="no-scrollbar flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5">
-                      {PHOTO_FILTERS.map((f) => {
-                        const active = filterId === f.id;
-                        return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setFilterId(f.id)}
-                            className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                              active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
-                            }`}
-                          >
-                            {f.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <>
+                      <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRotate((r) => (r - 90 + 360) % 360)}
+                          className="theme-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Xoay trái
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRotate((r) => (r + 90) % 360)}
+                          className="theme-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                          Xoay phải
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFlipH((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            flipH ? "bg-[#FFD233] text-zinc-950" : "theme-pill"
+                          }`}
+                        >
+                          <FlipHorizontal2 className="h-3.5 w-3.5" />
+                          Lật ngang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFlipV((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            flipV ? "bg-[#FFD233] text-zinc-950" : "theme-pill"
+                          }`}
+                        >
+                          <FlipVertical2 className="h-3.5 w-3.5" />
+                          Lật dọc
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSkipCrop((v) => !v)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            skipCrop ? "bg-[#FFD233] text-zinc-950" : "theme-pill"
+                          }`}
+                        >
+                          {skipCrop ? "Giữ nguyên tỷ lệ" : "Cắt 1:1"}
+                        </button>
+                      </div>
+
+                      <div className="no-scrollbar flex items-center justify-center gap-1.5 overflow-x-auto pb-0.5">
+                        {PHOTO_FILTERS.map((f) => {
+                          const active = filterId === f.id;
+                          return (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setFilterId(f.id)}
+                              className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                                active ? "theme-accent-btn" : "theme-pill theme-muted hover:opacity-85"
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
                   )}
                   <OverlayPicker
                     caption={caption}
@@ -946,6 +1180,13 @@ export default function App() {
                     onSelectTheme={handleSelectTheme}
                     customColors={customColors}
                     onCustomColorsChange={setCustomColors}
+                    presets={presets}
+                    selectedPresetKey={selectedPreset?.key || null}
+                    onSelectPreset={setSelectedPreset}
+                    savedCaptions={savedCaptions}
+                    onSaveCaption={handleSaveCaption}
+                    onRemoveSavedCaption={handleRemoveSavedCaption}
+                    onNotify={showToast}
                     showCaptionInput={false}
                   />
                 </div>
@@ -1082,7 +1323,7 @@ export default function App() {
                 onClick={() => handleTabChange(id)}
                 aria-label={label}
                 title={label}
-                className={`flex h-11 w-14 items-center justify-center rounded-full transition ${
+                className={`relative flex h-11 w-14 items-center justify-center rounded-full transition ${
                   active ? "shadow-sm" : "theme-muted hover:opacity-80"
                 }`}
                 style={
@@ -1092,6 +1333,11 @@ export default function App() {
                 }
               >
                 <Icon className={`h-5 w-5 ${active ? "stroke-[2.4]" : "stroke-[2]"}`} />
+                {id === "chat" && unreadChatCount > 0 && (
+                  <span className="absolute right-2.5 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                    {unreadChatCount > 9 ? "9+" : unreadChatCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1240,9 +1486,25 @@ export default function App() {
           <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-4 py-4">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-xl font-bold">
-                {isLiveBackend ? "Lịch sử Locket" : "Lịch sử"}
+                {historyFriendFilter
+                  ? `Ảnh của ${historyFriendFilter.name}`
+                  : isLiveBackend
+                    ? "Lịch sử Locket"
+                    : "Lịch sử"}
               </h2>
               <div className="flex items-center gap-2">
+                {historyFriendFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryFriendFilter(null);
+                      loadMoments({ append: false, filteredByUserId: null });
+                    }}
+                    className="theme-pill rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Bỏ lọc
+                  </button>
+                )}
                 {isLiveBackend ? (
                   <button
                     type="button"
@@ -1438,27 +1700,45 @@ export default function App() {
               </div>
               <div className="flex items-center gap-1">
                 {(selectedMoment.videoUrl || selectedMoment.imageUrl || selectedMoment.thumb) && (
-                  <a
-                    href={selectedMoment.videoUrl || selectedMoment.imageUrl || selectedMoment.thumb}
-                    download={`locket-tuco-${selectedMoment.id}.${selectedMoment.videoUrl ? "mp4" : "webp"}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label="Tải về"
-                    title="Tải về"
-                    className="rounded-full p-2 transition hover:bg-black/10"
-                  >
-                    <Download className="h-4 w-4" />
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleRepostMoment(selectedMoment)}
+                      aria-label="Đăng lại"
+                      title="Đăng lại khoảnh khắc"
+                      className="rounded-full p-2 transition hover:bg-black/10"
+                    >
+                      <Repeat2 className="h-4 w-4" />
+                    </button>
+                    <a
+                      href={buildMediaDownloadUrl(
+                        selectedMoment.videoUrl || selectedMoment.imageUrl || selectedMoment.thumb,
+                        `locket-tuco-${selectedMoment.id}.${selectedMoment.videoUrl ? "mp4" : "webp"}`
+                      )}
+                      download={`locket-tuco-${selectedMoment.id}.${selectedMoment.videoUrl ? "mp4" : "webp"}`}
+                      aria-label="Tải về"
+                      title="Tải về"
+                      className="rounded-full p-2 transition hover:bg-black/10"
+                    >
+                      <Download className="h-4 w-4" />
+                    </a>
+                  </>
                 )}
-                <button
-                  type="button"
-                  onClick={() => handleDeleteMoment(selectedMoment)}
-                  aria-label="Xoá khoảnh khắc"
-                  title={selectedMoment.source === "locket" ? "Xoá trên Locket" : "Xoá khỏi lịch sử"}
-                  className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {(selectedMoment.source !== "locket" || selectedMoment.userId === user?.localId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm("Xoá khoảnh khắc này?")) {
+                        handleDeleteMoment(selectedMoment);
+                      }
+                    }}
+                    aria-label="Xoá khoảnh khắc"
+                    title={selectedMoment.source === "locket" ? "Xoá trên Locket" : "Xoá khỏi lịch sử"}
+                    className="rounded-full p-2 text-rose-500 transition hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1470,34 +1750,42 @@ export default function App() {
                 ) : (
                   momentViews &&
                   (momentViews.reactions?.length > 0 || momentViews.views?.length > 0) && (
-                    <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
-                      {(momentViews.reactions || []).slice(0, 8).map((r, i) => (
-                        <span
-                          key={`${r.uid}-${i}`}
-                          className="theme-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5"
-                          title={r.name}
-                        >
-                          <span>{r.emoji}</span>
-                          <span className="max-w-[60px] truncate">{r.name}</span>
-                        </span>
-                      ))}
-                      {(momentViews.reactions || []).length === 0 &&
-                        (momentViews.views || []).slice(0, 6).map((v) => (
-                          <span key={v.uid} className="theme-pill shrink-0 rounded-full px-2 py-0.5">
-                            {v.name}
-                          </span>
-                        ))}
+                    <div className="space-y-1">
+                      {momentViews.reactions?.length > 0 && (
+                        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
+                          {momentViews.reactions.slice(0, 10).map((r, i) => (
+                            <span
+                              key={`${r.uid}-${i}`}
+                              className="theme-pill inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5"
+                              title={r.name}
+                            >
+                              <span>{r.emoji}</span>
+                              <span className="max-w-[60px] truncate">{r.name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {momentViews.views?.length > 0 && (
+                        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5 text-[10px]">
+                          <span className="theme-muted shrink-0">Đã xem:</span>
+                          {momentViews.views.slice(0, 8).map((v) => (
+                            <span key={v.uid} className="theme-pill shrink-0 rounded-full px-2 py-0.5">
+                              {v.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )
                 )}
 
-                <div className="flex items-center justify-center gap-1.5">
-                  {["💛", "🔥", "😍", "😂", "💕", "❤️"].map((emoji) => (
+                <div className="flex flex-wrap items-center justify-center gap-1">
+                  {["💛", "💖", "🥰", "😂", "🔥", "💋", "🫶", "❤️", "😍", "💕"].map((emoji) => (
                     <button
                       key={emoji}
                       type="button"
                       onClick={() => handleReactMoment(selectedMoment, emoji)}
-                      className="theme-pill rounded-full px-2.5 py-1 text-base transition hover:scale-110 active:scale-95"
+                      className="theme-pill rounded-full px-2 py-1 text-sm transition hover:scale-110 active:scale-95"
                     >
                       {emoji}
                     </button>
@@ -1531,10 +1819,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Toast */}
+      {/* Toast (lifted above floating bottom nav) */}
       {toast && (
         <div
-          className={`fixed bottom-5 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
+          className={`fixed bottom-20 left-1/2 z-[70] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
             toast.type === "success"
               ? "bg-emerald-600 text-white"
               : "bg-rose-600 text-white"
@@ -1580,6 +1868,13 @@ export default function App() {
         onClose={() => setMenuOpen(false)}
         uiTheme={uiTheme}
         onSelectUiTheme={setUiTheme}
+        frameId={frameId}
+        onSelectFrame={setFrameId}
+        anonymousView={anonymousView}
+        onToggleAnonymousView={() => setAnonymousView((v) => !v)}
+        onOpenFriends={() => setFriendsOpen(true)}
+        onOpenProfileEdit={() => setProfileOpen(true)}
+        onOpenRollcall={() => setRollcallOpen(true)}
         runtimeMode={runtimeMode}
         user={user}
         onLogout={() => {
@@ -1590,6 +1885,78 @@ export default function App() {
         savedApiKey={savedApiKey}
         onSaveApiKey={handleSaveApiKey}
         onClearCache={handleClearCache}
+      />
+
+      <FriendsSheet
+        open={friendsOpen}
+        onClose={() => setFriendsOpen(false)}
+        friends={savedFriends}
+        requests={friendRequests}
+        loading={friendsLoading}
+        onSync={syncFriendsAndRequests}
+        onLookup={async (username) => {
+          const data = await withAuthRetry((u) => lookupFriendByUsername(u, username));
+          return data.profile;
+        }}
+        onSendRequest={async (target) => {
+          await withAuthRetry((u) =>
+            sendFriendRequest(u, { uid: target.uid, username: target.username })
+          );
+          showToast("success", `Đã gửi lời mời kết bạn tới ${target.name}!`);
+          syncFriendsAndRequests();
+        }}
+        onAcceptRequest={async (target) => {
+          await withAuthRetry((u) => acceptFriendRequest(u, target.uid));
+          showToast("success", `Đã kết bạn với ${target.name}!`);
+          syncFriendsAndRequests();
+        }}
+        onRemoveFriend={async (target) => {
+          await withAuthRetry((u) => removeFriend(u, target.uid));
+          showToast("success", `Đã xoá ${target.name}.`);
+          syncFriendsAndRequests();
+        }}
+        onBlockFriend={async (target) => {
+          await withAuthRetry((u) => blockFriend(u, target.uid, false));
+          showToast("success", `Đã chặn ${target.name}.`);
+          syncFriendsAndRequests();
+        }}
+        onFilterMomentsByFriend={(friend) => {
+          setHistoryFriendFilter(friend);
+          setHistoryFilter("all");
+          setHistoryOpen(true);
+          loadMoments({ append: false, filteredByUserId: friend.uid });
+        }}
+      />
+
+      <ProfileEditModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        user={user}
+        onSaveProfile={async (payload) => {
+          const data = await withAuthRetry((u) => updateProfile(u, payload));
+          if (data?.profile) {
+            saveUser({ ...user, displayName: data.profile.name, profilePicture: data.profile.avatar || user.profilePicture });
+          }
+          showToast("success", "Đã cập nhật hồ sơ!");
+        }}
+        onUploadAvatar={async (avatarFile) => {
+          const data = await withAuthRetry((u) => updateAvatar(u, avatarFile));
+          if (data?.profilePicture) {
+            saveUser({
+              ...user,
+              profilePicture: data.profilePicture,
+              idToken: data.idToken || user.idToken,
+              refreshToken: data.refreshToken || user.refreshToken,
+            });
+          }
+          showToast("success", "Đã đổi ảnh đại diện!");
+        }}
+      />
+
+      <RollcallModal
+        open={rollcallOpen}
+        onClose={() => setRollcallOpen(false)}
+        onFetch={(cursor) => withAuthRetry((u) => fetchRollcall(u, cursor))}
       />
     </div>
   );

@@ -67,6 +67,102 @@
   --accent-text: #ffffff;
 }
 
+[data-ui-theme="cupcake"] {
+  --bg-page: #faf7f5;
+  --bg-card: #ffffff;
+  --bg-pill: #efeae6;
+  --bg-elevated: #f5f0ec;
+  --bg-header: transparent;
+  --text-main: #291334;
+  --text-muted: #76617f;
+  --border-color: rgba(41, 19, 52, 0.1);
+  --shutter-inner: #ffffff;
+  --shutter-ring: #65c3c8;
+  --accent-1: #65c3c8;
+  --accent-2: #ef9fbc;
+  --accent-text: #291334;
+}
+
+[data-ui-theme="emerald"] {
+  --bg-page: #f0fdf4;
+  --bg-card: #ffffff;
+  --bg-pill: #dcfce7;
+  --bg-elevated: #ecfdf5;
+  --bg-header: transparent;
+  --text-main: #064e3b;
+  --text-muted: #4b7c6e;
+  --border-color: rgba(16, 185, 129, 0.2);
+  --shutter-inner: #ffffff;
+  --shutter-ring: #10b981;
+  --accent-1: #10b981;
+  --accent-2: #3b82f6;
+  --accent-text: #ffffff;
+}
+
+[data-ui-theme="retro"] {
+  --bg-page: #ece3ca;
+  --bg-card: #f5eedc;
+  --bg-pill: #e0d5b8;
+  --bg-elevated: #f0e8d2;
+  --bg-header: transparent;
+  --text-main: #2e282a;
+  --text-muted: #6e6357;
+  --border-color: rgba(46, 40, 42, 0.14);
+  --shutter-inner: #f5eedc;
+  --shutter-ring: #ef9995;
+  --accent-1: #ef9995;
+  --accent-2: #a4cbb4;
+  --accent-text: #2e282a;
+}
+
+[data-ui-theme="lemonade"] {
+  --bg-page: #f8fdef;
+  --bg-card: #ffffff;
+  --bg-pill: #ecf5d6;
+  --bg-elevated: #f3fae3;
+  --bg-header: transparent;
+  --text-main: #1f2d14;
+  --text-muted: #5a7047;
+  --border-color: rgba(81, 153, 3, 0.2);
+  --shutter-inner: #ffffff;
+  --shutter-ring: #e9e92e;
+  --accent-1: #519903;
+  --accent-2: #d9f99d;
+  --accent-text: #ffffff;
+}
+
+[data-ui-theme="dracula"] {
+  --bg-page: #282a36;
+  --bg-card: #343746;
+  --bg-pill: #44475a;
+  --bg-elevated: #383a59;
+  --bg-header: transparent;
+  --text-main: #f8f8f2;
+  --text-muted: #b0b4d0;
+  --border-color: rgba(255, 255, 255, 0.12);
+  --shutter-inner: #f8f8f2;
+  --shutter-ring: #ff79c6;
+  --accent-1: #ff79c6;
+  --accent-2: #bd93f9;
+  --accent-text: #282a36;
+}
+
+[data-ui-theme="night"] {
+  --bg-page: #0f172a;
+  --bg-card: #1e293b;
+  --bg-pill: #283548;
+  --bg-elevated: #172133;
+  --bg-header: transparent;
+  --text-main: #e2e8f0;
+  --text-muted: #94a3b8;
+  --border-color: rgba(148, 163, 184, 0.18);
+  --shutter-inner: #e2e8f0;
+  --shutter-ring: #38bdf8;
+  --accent-1: #38bdf8;
+  --accent-2: #818cf8;
+  --accent-text: #0f172a;
+}
+
 body {
   background-color: var(--bg-page);
   color: var(--text-main);

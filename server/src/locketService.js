@@ -1,15 +1,51 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
+import path from "node:path";
 
 const require = createRequire(import.meta.url);
 const {
   LocketClient,
+  DeviceProfile,
   SessionManager,
   NoteType,
+  ReactionEmoji,
   AuthenticationError,
   LocketAPIError,
   StorageUploadError,
 } = require("locket.js");
+
+const loadCaptionPresets = () => {
+  try {
+    const pkgDir = path.dirname(require.resolve("locket.js"));
+    return JSON.parse(fsSync.readFileSync(path.join(pkgDir, "caption_presets.json"), "utf-8"));
+  } catch {
+    return {};
+  }
+};
+const CAPTION_PRESETS_RAW = loadCaptionPresets();
+
+const deviceCache = new Map();
+const friendsCache = new Map();
+const FRIENDS_CACHE_TTL_MS = 60 * 1000;
+
+export const OFFICIAL_REACTIONS = Array.isArray(ReactionEmoji?.OFFICIAL_PALETTE)
+  ? [...ReactionEmoji.OFFICIAL_PALETTE]
+  : ["💛", "💖", "🥰", "😂", "🔥", "💋", "🫶", "❤️", "😍", "💕"];
+
+export const getCaptionPresets = () => {
+  return Object.entries(CAPTION_PRESETS_RAW || {}).map(([key, p]) => ({
+    key,
+    overlayId: p.overlay_id || `caption:${key}`,
+    type: p.type || "static_content",
+    text: p.text || "",
+    icon: p.icon || null,
+    colors: Array.isArray(p.colors) ? p.colors : [],
+    textColor: p.text_color || "#FFFFFF",
+    maxLines: Number(p.max_lines) || 1,
+    section: p.section || "General",
+  }));
+};
 
 const ensureApiKey = () => {
   const apiKey = process.env.LOCKET_FIREBASE_API_KEY?.trim();
@@ -48,6 +84,40 @@ const mapErrorStatus = (err) => {
   return err;
 };
 
+const getStableDevice = (userId) => {
+  if (!userId) return undefined;
+  let device = deviceCache.get(userId);
+  if (!device) {
+    device = new DeviceProfile({
+      autoEmulate: true,
+      appcheckToken: process.env.LOCKET_APP_CHECK_TOKEN?.trim() || null,
+    });
+    if (deviceCache.size > 200) deviceCache.clear();
+    deviceCache.set(userId, device);
+  }
+  return device;
+};
+
+const getCachedFriendsMap = async (client, userId, forceRefresh = false) => {
+  const cached = friendsCache.get(userId);
+  if (!forceRefresh && cached && Date.now() - cached.at < FRIENDS_CACHE_TTL_MS) {
+    return cached;
+  }
+  const list = await client.friends.getAllFriends();
+  const normalized = (Array.isArray(list) ? list : [])
+    .filter((f) => f && f.uid)
+    .map((f) => normalizeProfile(f));
+  const map = new Map(normalized.map((f) => [f.uid, f]));
+  const entry = { list: normalized, map, at: Date.now() };
+  if (friendsCache.size > 100) friendsCache.clear();
+  friendsCache.set(userId, entry);
+  return entry;
+};
+
+const invalidateFriendsCache = (userId) => {
+  if (userId) friendsCache.delete(userId);
+};
+
 const createClient = ({ userId = null, idToken = null, refreshToken = null } = {}) => {
   const envKey = process.env.LOCKET_FIREBASE_API_KEY?.trim();
   if (envKey) SessionManager.FIREBASE_API_KEY = envKey;
@@ -57,6 +127,12 @@ const createClient = ({ userId = null, idToken = null, refreshToken = null } = {
     autoEmulate: true,
     appcheckToken: process.env.LOCKET_APP_CHECK_TOKEN?.trim() || null,
   });
+
+  const stableDevice = getStableDevice(userId);
+  if (stableDevice) {
+    client.device = stableDevice;
+    client.session.device = stableDevice;
+  }
 
   if (userId) client.session.uid = userId;
   if (idToken) {
@@ -200,26 +276,44 @@ export const buildOverlays = ({ caption = "", overlay = null } = {}) => {
 };
 
 const mapOverlayOptions = ({ caption = "", overlay = null } = {}) => {
-  const text = String(overlay?.text ?? caption ?? "").trim();
-  if (!text) return { caption: "", noteType: NoteType.STANDARD };
+  const rawText = String(overlay?.text ?? caption ?? "").trim();
+  const type = String(overlay?.type || "standard").trim();
+  const presetKey = overlay?.presetKey ? String(overlay.presetKey).trim() : null;
+  const preset = presetKey ? CAPTION_PRESETS_RAW?.[presetKey] : null;
 
-  const type = overlay?.type || "standard";
-  const noteType = NOTE_TYPE_MAP[type] || NoteType.STANDARD;
-  const isColored = type === "color" || type === "gradient" || type === "streak";
-  const colors = isColored && Array.isArray(overlay?.colors)
+  if (!rawText && !preset) {
+    return { caption: "", noteType: NoteType.STANDARD };
+  }
+
+  const isColored = type === "color" || type === "gradient" || type === "streak" || type === "colors";
+  let noteType = NOTE_TYPE_MAP[type] || (presetKey ? presetKey : NoteType.STANDARD);
+  if (isColored && !NOTE_TYPE_MAP[type] && !presetKey) {
+    noteType = NoteType.COLORS || "colors";
+  }
+
+  const colors = Array.isArray(overlay?.colors)
     ? overlay.colors
-        .slice(0, 3)
+        .slice(0, 4)
         .map((c) => normalizeHexColor(c, null))
         .filter(Boolean)
     : null;
-  const textColor = isColored ? normalizeHexColor(overlay?.textColor, "#FFFFFFE6") : null;
-  const icon = OVERLAY_PREFIX[type]?.trim() || null;
+  const textColor = isColored || colors?.length
+    ? normalizeHexColor(overlay?.textColor, preset?.text_color || "#FFFFFFE6")
+    : overlay?.textColor
+      ? normalizeHexColor(overlay.textColor, "#FFFFFFE6")
+      : null;
+
+  const icon = overlay?.icon || OVERLAY_PREFIX[type]?.trim() || preset?.icon || null;
+  let cleanText = rawText;
+  if (icon && cleanText.startsWith(icon)) {
+    cleanText = cleanText.slice(icon.length).trim();
+  }
 
   return {
-    caption: text,
+    caption: cleanText || preset?.text || "",
     noteType,
     icon,
-    colors: colors && colors.length > 0 ? colors : null,
+    colors: colors && colors.length > 0 ? colors : preset?.colors?.length ? preset.colors : null,
     textColor,
   };
 };
@@ -308,13 +402,146 @@ export const postVideo = async ({
   }
 };
 
-export const getFriends = async ({ userId, idToken }) => {
+export const getFriends = async ({ userId, idToken, refresh = false }) => {
   const client = createClient({ userId, idToken });
   try {
-    const list = await client.friends.getAllFriends();
-    return (Array.isArray(list) ? list : [])
-      .filter((f) => f && f.uid)
-      .map((f) => normalizeProfile(f));
+    const { list } = await getCachedFriendsMap(client, userId, refresh);
+    return list;
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const getFriendRequests = async ({ userId, idToken }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const data = await client.friends.getFriendRequests();
+    return {
+      incoming: (Array.isArray(data?.incoming) ? data.incoming : []).map((f) => normalizeProfile(f)),
+      outgoing: (Array.isArray(data?.outgoing) ? data.outgoing : []).map((f) => normalizeProfile(f)),
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const lookupUserByUsername = async ({ userId, idToken, username }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const clean = String(username || "").trim().replace(/^@/, "");
+    const profile = await client.user.getProfileByUsername(clean);
+    if (!profile || profile.error || !profile.uid) {
+      const err = new Error(`Không tìm thấy người dùng @${clean}`);
+      err.status = 404;
+      throw err;
+    }
+    return normalizeProfile(profile);
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const sendFriendRequest = async ({ userId, idToken, uid = null, username = null }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const res = uid
+      ? await client.friends.sendRequest(uid)
+      : await client.friends.sendRequestByUsername(String(username || "").trim().replace(/^@/, ""));
+    return { ok: true, result: res };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const acceptFriendRequest = async ({ userId, idToken, uid }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const res = await client.friends.acceptRequest(uid);
+    invalidateFriendsCache(userId);
+    return { ok: true, result: res };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const removeFriend = async ({ userId, idToken, uid }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    await client.friends.remove(uid);
+    invalidateFriendsCache(userId);
+    return { ok: true };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const blockFriend = async ({ userId, idToken, uid, unblock = false }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    if (unblock) {
+      await client.friends.unblock(uid);
+    } else {
+      await client.friends.block(uid);
+      invalidateFriendsCache(userId);
+    }
+    return { ok: true };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const updateProfile = async ({ userId, idToken, firstName, lastName, birthdate }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const payload = {};
+    if (firstName !== undefined) payload.first_name = String(firstName).trim();
+    if (lastName !== undefined) payload.last_name = String(lastName).trim();
+    if (birthdate) payload.birthdate = String(birthdate).trim();
+    await client.user.updateProfile(payload);
+    const refreshed = await client.user.getProfile(userId).catch(() => null);
+    return { ok: true, profile: refreshed ? normalizeProfile(refreshed, { uid: userId }) : null };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const updateAvatar = async ({ userId, idToken, file }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const buffer = await fs.readFile(file.path);
+    const res = await client.user.updateAvatar(buffer);
+    return {
+      ok: true,
+      profilePicture: res?.profile_picture_url || "",
+      idToken: res?.user?.idToken || null,
+      refreshToken: res?.user?.refreshToken || null,
+    };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  } finally {
+    await safeUnlink(file?.path);
+  }
+};
+
+export const getRollcall = async ({ userId, idToken, week = null, year = null }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    const data = await client.moments.getRollcallPosts(
+      week ? Number(week) : null,
+      year ? Number(year) : null,
+      "banner"
+    );
+    return { posts: Array.isArray(data) ? data : data?.posts || [] };
+  } catch (err) {
+    throw mapErrorStatus(err);
+  }
+};
+
+export const markMomentViewed = async ({ userId, idToken, momentUid }) => {
+  const client = createClient({ userId, idToken });
+  try {
+    await client.moments.markAsViewed(momentUid);
+    return { ok: true };
   } catch (err) {
     throw mapErrorStatus(err);
   }
@@ -343,6 +570,7 @@ export const getMoments = async ({
         imageUrl: m.image_url || m.thumbnail_url || "",
         videoUrl: m.video_url || "",
         caption: m.caption || m.overlays?.[0]?.data?.text || "",
+        overlays: Array.isArray(m.overlays) ? m.overlays : [],
         date: m.date || "",
         createdAt: m.date
           ? new Date(m.date).toLocaleString("vi-VN", {
@@ -375,13 +603,11 @@ export const deleteMoment = async ({ userId, idToken, momentUid }) => {
 export const getMomentViews = async ({ userId, idToken, momentUid }) => {
   const client = createClient({ userId, idToken });
   try {
-    const data = await client.moments.getViews(momentUid);
-    const friends = await client.friends.getAllFriends().catch(() => []);
-    const peerMap = new Map(
-      (Array.isArray(friends) ? friends : [])
-        .filter((f) => f && f.uid)
-        .map((f) => [f.uid, normalizeProfile(f)])
-    );
+    const [data, friendsEntry] = await Promise.all([
+      client.moments.getViews(momentUid),
+      getCachedFriendsMap(client, userId).catch(() => ({ map: new Map() })),
+    ]);
+    const peerMap = friendsEntry.map;
     const mapUser = (uid) =>
       peerMap.get(uid) || { uid: uid || "", name: uid ? uid.slice(0, 8) : "Bạn bè", avatar: "" };
 
@@ -434,15 +660,11 @@ export const commentOnMoment = async ({ userId, idToken, momentUid, receiverUid,
 export const getConversations = async ({ userId, idToken }) => {
   const client = createClient({ userId, idToken });
   try {
-    const [convs, friends] = await Promise.all([
+    const [convs, friendsEntry] = await Promise.all([
       client.chat.getConversations(),
-      client.friends.getAllFriends().catch(() => []),
+      getCachedFriendsMap(client, userId).catch(() => ({ map: new Map() })),
     ]);
-    const peerMap = new Map(
-      (Array.isArray(friends) ? friends : [])
-        .filter((f) => f && f.uid)
-        .map((f) => [f.uid, normalizeProfile(f)])
-    );
+    const peerMap = friendsEntry.map;
     return (Array.isArray(convs) ? convs : [])
       .map((c) => {
         const peer = peerMap.get(c.peer_uid) || {
@@ -457,6 +679,7 @@ export const getConversations = async ({ userId, idToken }) => {
           peer,
           unreadCount: c.unread_count || 0,
           isRead: c.is_read !== false,
+          otherLastReadAt: c.other_last_read_at || null,
           latestText: c.latest_message?.text || "",
           latestSenderUid: c.latest_message?.sender_uid || "",
           latestTimestamp: ts,
@@ -482,6 +705,7 @@ export const getMessages = async ({ userId, idToken, conversationId, otherUserId
       isMe: Boolean(m.is_me),
       text: m.text || "",
       reaction: m.reaction || null,
+      reactions: Array.isArray(m.reactions) ? m.reactions : [],
       timestamp: m.timestamp || "",
     }));
   } catch (err) {
@@ -489,10 +713,12 @@ export const getMessages = async ({ userId, idToken, conversationId, otherUserId
   }
 };
 
-export const sendMessage = async ({ userId, idToken, receiverUid, text }) => {
+export const sendMessage = async ({ userId, idToken, receiverUid, text = "", momentUid = null }) => {
   const client = createClient({ userId, idToken });
   try {
-    const res = await client.chat.sendMessage({ receiverUid, text });
+    const res = momentUid
+      ? await client.chat.sendMoment(receiverUid, momentUid, text || null)
+      : await client.chat.sendMessage({ receiverUid, text });
     return {
       ok: true,
       id: res?.msg_id || res?.client_token || "",
