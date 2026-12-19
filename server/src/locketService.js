@@ -174,31 +174,43 @@ const uploadResumableToFirebase = async ({
   const encodedPath = encodeURIComponent(objectPath);
   const startUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodedPath}?uploadType=resumable&name=${encodedPath}`;
 
+  const appCheckToken = process.env.LOCKET_APP_CHECK_TOKEN?.trim();
+  const initHeaders = {
+    "content-type": "application/json; charset=UTF-8",
+    authorization: `Bearer ${idToken}`,
+    "x-goog-upload-protocol": "resumable",
+    accept: "*/*",
+    "x-goog-upload-command": "start",
+    "x-goog-upload-content-length": String(buffer.length),
+    "accept-language": "vi-VN,vi;q=0.9",
+    "x-firebase-storage-version": "ios/10.13.0",
+    "user-agent": "com.locket.Locket/1.43.1 iPhone/17.3 hw/iPhone15_3 (GTMSUF/1)",
+    "x-goog-upload-content-type": contentType,
+    "x-firebase-gmpid": "1:641029076083:ios:cc8eb46290d69b234fa609",
+    ...(appCheckToken ? { "x-firebase-appcheck": appCheckToken } : {}),
+  };
+
+  const bodyContentType = contentType.startsWith("image/") ? "image/*" : contentType;
+
   const initRes = await fetch(startUrl, {
     method: "POST",
-    headers: {
-      "content-type": "application/json; charset=UTF-8",
-      authorization: `Bearer ${idToken}`,
-      "x-goog-upload-protocol": "resumable",
-      accept: "*/*",
-      "x-goog-upload-command": "start",
-      "x-goog-upload-content-length": String(buffer.length),
-      "accept-language": "vi-VN,vi;q=0.9",
-      "x-firebase-storage-version": "ios/10.13.0",
-      "user-agent": "com.locket.Locket/1.43.1 iPhone/17.3 hw/iPhone15_3 (GTMSUF/1)",
-      "x-goog-upload-content-type": contentType,
-      "x-firebase-gmpid": "1:641029076083:ios:cc8eb46290d69b234fa609",
-    },
+    headers: initHeaders,
     body: JSON.stringify({
       name: objectPath,
-      contentType,
+      contentType: bodyContentType,
       bucket: "",
       metadata: { creator: userId, visibility: "private" },
     }),
   });
 
   if (!initRes.ok) {
-    throw new Error(`Failed to start Firebase upload: ${initRes.status}`);
+    const errText = await initRes.text().catch(() => "");
+    console.error("[Firebase Upload Init Error]", bucket, initRes.status, errText);
+    const err = new Error(
+      `Failed to start Firebase upload (${initRes.status}): ${errText || initRes.statusText}`
+    );
+    err.status = initRes.status;
+    throw err;
   }
 
   const uploadUrl = initRes.headers.get("X-Goog-Upload-URL");
@@ -213,7 +225,13 @@ const uploadResumableToFirebase = async ({
   });
 
   if (!putRes.ok) {
-    throw new Error(`Failed to upload media bytes: ${putRes.status}`);
+    const errText = await putRes.text().catch(() => "");
+    console.error("[Firebase Upload PUT Error]", bucket, putRes.status, errText);
+    const err = new Error(
+      `Failed to upload media bytes (${putRes.status}): ${errText || putRes.statusText}`
+    );
+    err.status = putRes.status;
+    throw err;
   }
 
   const metaUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodedPath}`;
