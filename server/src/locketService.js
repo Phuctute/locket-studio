@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import {
   CREATE_POST_URL,
+  FIREBASE_IOS_APP_ID,
+  LOCKET_USER_AGENT,
   UPLOADER_HEADERS,
   buildLoginHeaders,
   getLoginUrl,
@@ -177,29 +179,29 @@ const uploadResumableToFirebase = async ({
   const appCheckToken = process.env.LOCKET_APP_CHECK_TOKEN?.trim();
   const initHeaders = {
     "content-type": "application/json; charset=UTF-8",
-    authorization: `Bearer ${idToken}`,
+    authorization: `Firebase ${idToken}`,
     "x-goog-upload-protocol": "resumable",
-    accept: "*/*",
     "x-goog-upload-command": "start",
     "x-goog-upload-content-length": String(buffer.length),
-    "accept-language": "vi-VN,vi;q=0.9",
-    "x-firebase-storage-version": "ios/10.13.0",
-    "user-agent": "com.locket.Locket/1.43.1 iPhone/17.3 hw/iPhone15_3 (GTMSUF/1)",
     "x-goog-upload-content-type": contentType,
-    "x-firebase-gmpid": "1:641029076083:ios:cc8eb46290d69b234fa609",
+    "x-firebase-storage-version": "ios/12.12.1",
+    "x-firebase-gmpid": FIREBASE_IOS_APP_ID,
+    "user-agent": `${LOCKET_USER_AGENT} (GTMSUF/1)`,
     ...(appCheckToken ? { "x-firebase-appcheck": appCheckToken } : {}),
   };
-
-  const bodyContentType = contentType.startsWith("image/") ? "image/*" : contentType;
 
   const initRes = await fetch(startUrl, {
     method: "POST",
     headers: initHeaders,
     body: JSON.stringify({
-      name: objectPath,
-      contentType: bodyContentType,
       bucket: "",
-      metadata: { creator: userId, visibility: "private" },
+      contentType,
+      name: objectPath,
+      metadata: {
+        visibility: "private",
+        creator: userId,
+      },
+      cacheControl: "public, max-age=604800",
     }),
   });
 
@@ -220,39 +222,55 @@ const uploadResumableToFirebase = async ({
 
   const putRes = await fetch(uploadUrl, {
     method: "PUT",
-    headers: UPLOADER_HEADERS,
+    headers: {
+      ...UPLOADER_HEADERS,
+      "x-goog-upload-content-length": String(buffer.length),
+    },
     body: buffer,
   });
 
+  const putText = await putRes.text().catch(() => "");
   if (!putRes.ok) {
-    const errText = await putRes.text().catch(() => "");
-    console.error("[Firebase Upload PUT Error]", bucket, putRes.status, errText);
+    console.error("[Firebase Upload PUT Error]", bucket, putRes.status, putText);
     const err = new Error(
-      `Failed to upload media bytes (${putRes.status}): ${errText || putRes.statusText}`
+      `Failed to upload media bytes (${putRes.status}): ${putText || putRes.statusText}`
     );
     err.status = putRes.status;
     throw err;
   }
 
   const metaUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodedPath}`;
-  const metaRes = await fetch(metaUrl, {
-    method: "GET",
-    headers: {
-      "content-type": "application/json; charset=UTF-8",
-      authorization: `Bearer ${idToken}`,
-    },
-  });
-
-  if (!metaRes.ok) {
-    throw new Error(`Failed to retrieve download token: ${metaRes.status}`);
+  let downloadToken = "";
+  try {
+    const putJson = JSON.parse(putText);
+    if (typeof putJson?.downloadTokens === "string" && putJson.downloadTokens.length > 0) {
+      downloadToken = putJson.downloadTokens.split(",")[0].trim();
+    }
+  } catch {
+    // Fallback to metadata GET below
   }
 
-  const meta = await metaRes.json();
-  if (!meta?.downloadTokens) {
-    throw new Error("Missing downloadTokens from Firebase Storage metadata");
+  if (!downloadToken) {
+    const metaRes = await fetch(metaUrl, {
+      method: "GET",
+      headers: {
+        "content-type": "application/json; charset=UTF-8",
+        authorization: `Firebase ${idToken}`,
+      },
+    });
+
+    if (!metaRes.ok) {
+      throw new Error(`Failed to retrieve download token: ${metaRes.status}`);
+    }
+
+    const meta = await metaRes.json();
+    if (!meta?.downloadTokens) {
+      throw new Error("Missing downloadTokens from Firebase Storage metadata");
+    }
+    downloadToken = String(meta.downloadTokens).split(",")[0].trim();
   }
 
-  return `${metaUrl}?alt=media&token=${meta.downloadTokens}`;
+  return `${metaUrl}?alt=media&token=${encodeURIComponent(downloadToken)}`;
 };
 
 export const uploadImageToFirebaseStorage = async (
@@ -291,15 +309,23 @@ const createMomentPost = async (idToken, payload) => {
   const response = await fetch(CREATE_POST_URL, {
     method: "POST",
     headers: {
-      "content-type": "application/json",
+      "content-type": "application/json; charset=utf-8",
+      accept: "*/*",
       authorization: `Bearer ${idToken}`,
+      "user-agent": LOCKET_USER_AGENT,
+      "x-ios-bundle-identifier": "com.locket.Locket",
     },
     body: JSON.stringify({ data: payload }),
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
-    throw new Error(`Failed to create Locket moment (${response.status}): ${errText || response.statusText}`);
+    console.error("[postMomentV2 Error]", response.status, errText);
+    const err = new Error(
+      `Failed to create Locket moment (${response.status}): ${errText || response.statusText}`
+    );
+    err.status = response.status;
+    throw err;
   }
 
   return response.json().catch(() => ({ ok: true }));
